@@ -23,21 +23,21 @@ async function checkToken(token) {
   }
 }
 
-// Banned accounts can't connect at all. If the lookup fails we let them through
-// (so a Supabase hiccup doesn't lock everyone out).
+// Banned accounts can't connect. If the lookup fails, we deny too (fail closed),
+// so a banned user can't get in by making the check error out.
 async function isBanned(uid, token) {
   try {
     const r = await fetch(
       SB_URL + "/rest/v1/profiles?id=eq." + encodeURIComponent(uid) + "&select=role,roles",
       { headers: { apikey: SB_KEY, Authorization: "Bearer " + token } }
     );
-    if (!r.ok) return false;
+    if (!r.ok) return true; // lookup failed -> treat as banned
     const rows = await r.json();
     const d = rows && rows[0];
-    if (!d) return false;
+    if (!d) return false; // no profile row yet (brand new account) -> allowed
     return d.role === "banned" || (Array.isArray(d.roles) && d.roles.includes("banned"));
   } catch (e) {
-    return false;
+    return true; // error -> treat as banned
   }
 }
 
