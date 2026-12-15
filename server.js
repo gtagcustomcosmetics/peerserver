@@ -7,10 +7,20 @@ const port = process.env.PORT || 9000;
 // Public values (same ones the game uses). Can be overridden with Render environment variables.
 const SB_URL = process.env.SUPABASE_URL || "https://pkuhosokggrecsanxjhz.supabase.co";
 const SB_KEY = process.env.SUPABASE_KEY || "sb_publishable_gfP1L_g9W7GEueqdv0eOag_Wufcbh9t";
+// Same as BASE_ID in the game: every lobby peer id starts with this.
+const LOBBY_PREFIX = process.env.LOBBY_PREFIX || "web_tag-server1";
 const sbHeaders = (token) => ({ apikey: SB_KEY, Authorization: "Bearer " + token });
 
-const byUser = new Map();   // Supabase user id -> the one live client for that account
-const verified = new Map(); // peer id -> { client, uid, token, equip, at }  (only filled after the login checks out)
+const byUser = new Map();      // Supabase user id -> the one live (non-lobby) client for that account
+const verified = new Map();    // peer id -> { client, uid, token, equip, at }  (only filled after the login checks out)
+const bannedPeers = new Map(); // peer id -> true for a while after a ban kick, so players still connected to it can drop it
+
+const isLobbyPeer = (id) => String(id).startsWith(LOBBY_PREFIX);
+function markBanned(id) {
+  bannedPeers.set(id, true);
+  const t = setTimeout(() => bannedPeers.delete(id), 10 * 60 * 1000);
+  if (t.unref) t.unref();
+}
 
 // Ask Supabase whether this login token is real. Returns the user id, or null.
 async function checkToken(token) {
@@ -85,17 +95,21 @@ peerServer.on("connection", async (client) => {
   if (!uid) return kick(client, "login required");
 
   const row = await getProfile(uid, token);
-  if (!row) return kick(client, "could not verify account"); // fail closed
+  if (!row) return kick(client, "could not verify account"); // lookup failed: fail closed
   const equip = equipOf(row);
-  if (equip.banned) return kick(client, "banned");
+  if (equip.banned) { markBanned(id); return kick(client, "banned"); }
 
   client.uid = uid;
   verified.set(id, { client, uid, token, equip, at: Date.now() });
 
   // One connection per account: the newest one wins, the older one is dropped.
-  const old = byUser.get(uid);
-  if (old && old !== client) kick(old, "replaced");
-  byUser.set(uid, client);
+  // Lobby peers (ids that carry the lobby name) are exempt: when the host leaves, another player's
+  // second peer takes over the lobby on the same account, and the two must not kick each other.
+  if (!isLobbyPeer(id)) {
+    const old = byUser.get(uid);
+    if (old && old !== client) kick(old, "replaced");
+    byUser.set(uid, client);
+  }
 });
 
 peerServer.on("disconnect", (client) => {
@@ -107,14 +121,16 @@ peerServer.on("disconnect", (client) => {
 
 // "Who is this connection really, and what may they wear?"  The game asks this instead of trusting the other player.
 app.get("/who/:id", async (req, res) => {
-  const v = verified.get(req.params.id);
+  const id = req.params.id;
+  if (bannedPeers.has(id)) return res.json({ banned: true });
+  const v = verified.get(id);
   if (!v) return res.status(404).json({});
-  if (Date.now() - v.at > 10000) { // re-read at most every 10s, so role / stick / badge changes show up quickly
+  if (Date.now() - v.at > 10000) { // re-read at most every 10s, so role / stick / badge / ban changes show up quickly
     const row = await getProfile(v.uid, v.token);
     if (row) {
       v.equip = equipOf(row);
       v.at = Date.now();
-      if (v.equip.banned) { kick(v.client, "banned"); return res.status(404).json({}); } // banned mid-session: out
+      if (v.equip.banned) { markBanned(id); kick(v.client, "banned"); return res.json({ banned: true }); } // banned mid-session: out
     }
   }
   const e = v.equip;
