@@ -84,3 +84,28 @@ observation continues to forward positions, but implausible or stale poses
 cannot initiate tags. Positions still originate from devices. This is not a
 server simulation of map collisions. One relay process owns each room.
 Run `sh test-relay.sh` for the isolated match, movement and account tests.
+
+## Local security monitoring
+
+The Compose watch service serves http://127.0.0.1:19001/ on this computer.
+It samples aggregate Docker relay events every ten seconds using an internal
+port. Do not publish 9100 or route it or the dashboard through the tunnel.
+The dashboard shows thresholds for one-minute windows across the relay.
+It groups repeats for five minutes, keeps up to 1,000 alerts in the
+security_history volume, and stores no names, account IDs or credentials.
+The separate existing RELAY_METRICS diagnostic logs can contain display names.
+A movement alert can reflect lag or tracking errors. A legacy game client
+can also send ignored match messages. Review events before taking action.
+
+Production checks run every five minutes and cover the Cloudflare game HTML,
+Render version settings and a relay ping. These probes generate traffic and
+can keep an idle service awake. They do not retrieve private production logs
+or test authenticated gameplay. After three failed checks, watch records an
+alert, then a recovery on the next successful check. A local network outage
+can affect both production checks.
+
+The optional local chat integration runs security/digest.py on the Mac. It
+consumes unseen alerts up to 24 hours old and stores the cursor under
+~/.local/state/webtag-monitor. To inspect without consuming, use the
+dashboard. The chat schedule is device-specific. Docker must be running
+for data collection. No external alert destination is configured.

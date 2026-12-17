@@ -4,6 +4,7 @@ services:
       RELAY_METRICS: "1"
       MOVEMENT_MODE: "${MOVEMENT_MODE:-observe}"
       SERVER_MATCHES: "1"
+      LOCAL_SECURITY_FEED: "1"
     build: .
     ports:
       - "127.0.0.1:19000:9000"
@@ -11,6 +12,15 @@ services:
       test: ["CMD","node","-e","fetch('http://127.0.0.1:9000/').then(r=>process.exit(r.ok?0:1))"]
       interval: 30s
       timeout: 5s
+  watch:
+    build: .
+    command: ["node","security/watch.js"]
+    restart: unless-stopped
+    depends_on: [relay]
+    ports:
+      - "127.0.0.1:19001:9101"
+    volumes:
+      - security_history:/data
   game:
     build: .
     command: ["node","game.cjs"]
@@ -29,3 +39,6 @@ services:
     profiles: [public]
     depends_on: [gateway]
     command: tunnel --no-autoupdate --url http://gateway:8080
+
+volumes:
+  security_history:

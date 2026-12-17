@@ -1,6 +1,11 @@
 const { movementGuard } = require("./movement");
 const movementMode = process.env.MOVEMENT_MODE ?? "observe";
-const acceptPose = movementGuard({ mode: movementMode });
+const security = require("./security/events").events();
+const record = security.record;
+const acceptPose = movementGuard({ mode:movementMode, log:(...args)=>{
+  record("movementFlag");
+  console.log(...args);
+} });
 const { packet, allowed } = require("./policy");
 const request = (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(5000) });
 const express = require("express");
@@ -113,7 +118,7 @@ async function insert(table, row, token) {
       headers: { ...sbHeaders(token), "Content-Type": "application/json", Prefer: "return=minimal" },
       body: JSON.stringify(row),
     });
-    if (!r.ok && r.status !== 409) console.log("insert into " + table + " failed", r.status, await r.text());
+    if (!r.ok && r.status !== 409) console.log("Moderation write failed", table, r.status);
     return r.ok || r.status === 409; // 409 = already there
   } catch (e) { return false; }
 }
@@ -128,6 +133,7 @@ function removeAccount(uid, msg, ms) {
 }
 async function moderate(ws, m) {
   const say = (msg) => out(ws, { s: "modres", msg });
+  const denied = msg => { record("moderationDenied"); return say(msg); };
   const me = verified.get(ws.peerId), them = verified.get(m.target);
   if (!me) return say("Please reconnect");
   if (!them || !ws.links.has(m.target)) return say("That player already left");
@@ -147,25 +153,28 @@ async function moderate(ws, m) {
       reporter: me.uid, reporter_name: text(m.name, 20), target: them.uid, target_name: text(m.targetName, 20),
       reason: m.reason, details: mod ? text(m.text, 120) : "", lobby: text(m.lobby, 16),
     }, me.token);
+    record(ok ? "reportFiled" : "moderationFailed");
     return say(ok ? "Report sent" : "Report could not be saved");
   }
 
-  if ((m.act !== "kick" || !mod) && (m.act !== "ban" || !owner)) return say("You can't do that");
+  if ((m.act !== "kick" || !mod) && (m.act !== "ban" || !owner)) return denied("You can't do that");
   // the target's role: the newer of what we saw at login and a fresh read
   const theirs = await getProfile(them.uid, them.token);
   if (!theirs || !current(ws) || verified.get(m.target) !== them || !ws.links.has(m.target))
     return say("Could not verify players");
   const theirRoles = equipOf(theirs).roles;
-  if (theirRoles.includes("owner") || (theirRoles.includes("mod") && !owner)) return say("You can't do that to them");
+  if (theirRoles.includes("owner") || (theirRoles.includes("mod") && !owner)) return denied("You can't do that to them");
 
   if (m.act === "kick") {
     kickedUntil.set(them.uid, Date.now() + KICK_MS);
     removeAccount(them.uid, "You were kicked (10 min)", KICK_MS);
+    record("playerKicked");
     return say("Kicked");
   }
   const saved = await insert("bans", { user_id: them.uid, banned_by: me.uid, name: text(m.targetName, 20) }, me.token);
   if (!saved) kickedUntil.set(them.uid, Date.now() + KICK_MS);
   removeAccount(them.uid, "You were banned", saved ? 0 : KICK_MS);
+  record(saved ? "playerBanned" : "moderationFailed");
   say(saved ? "Banned" : "Kicked, but the ban was NOT saved");
 }
 
@@ -229,7 +238,7 @@ async function recheck(id, v, token) {
   const uid = await checkToken(token);
   const row = uid === v.uid && await getProfile(uid, token);
   if (verified.get(id) !== v || v.token !== previous) return;
-  if (!row) return kick(v.client, "login required");
+  if (!row) { record("accountCheckFailed"); return kick(v.client, "login required"); }
   const equip = equipOf(row);
   if (equip.banned) return removeAccount(uid, "banned", 0);
   Object.assign(v, { token, equip, at: Date.now(), checked: Date.now() });
@@ -261,16 +270,17 @@ relayServer.on("connection", (ws) => {
   ws.on("message", async (buf) => {
     const now = Date.now();
     if (now - windowStart > 1000) { windowStart = now; count = 0; }
-    if (++count > 300) return ws.close(1008); // flood protection
+    if (++count > 300) { if(count===301) record("floodDisconnect"); return ws.close(1008); } // flood protection
     let m;
-    try { m = JSON.parse(buf); } catch (e) { return; }
+    try { m = JSON.parse(buf); } catch (e) { record("invalidPacket"); return; }
     if (!m || typeof m !== "object") return;
 
     if (!ws.peerId) {
       if (busy || m.s !== "auth" || typeof m.id !== "string" || typeof m.token !== "string") return;
       busy = true;
       const account = await relayAuth(m.id, m.token);
-      if (!account || verified.get(m.id) !== account || ws.readyState !== 1) return ws.close();
+      if (ws.readyState !== 1) return;
+      if (!account || verified.get(m.id) !== account) { record("relayRejected"); return ws.close(); }
       ws.account = account;
       ws.room = account.room;
       closeRelay(m.id); // a reconnect replaces the old socket
@@ -298,15 +308,15 @@ relayServer.on("connection", (ws) => {
     if (m.s === "mod") {
       if (ws.moderating || !allowed(ws, "mod", 2, now)) return;
       ws.moderating = true;
-      try { await moderate(ws, m); } catch (e) { console.log("moderation failed", e); }
+      try { await moderate(ws, m); } catch (e) { record("moderationFailed"); }
       ws.moderating = false;
     } else if (m.s === "d" && Array.isArray(m.to)) {
-      if (buf.length > 8192 || !allowed(ws, "data", 90, now)) return;
+      if (buf.length > 8192 || !allowed(ws, "data", 90, now)) return record("packetLimited");
       const alias = typeof m.d?.id === "string" ? verified.get(m.d.id) : null;
       const peer = alias && alias.uid === ws.account.uid && alias.room === ws.room ? m.d.id : ws.peerId;
-      if (matches && (m.d?.t === "g" || m.d?.t === "full")) return;
+      if (matches && (m.d?.t === "g" || m.d?.t === "full")) return record("matchOverride");
       const data = packet(ws, m.d, hostFor(ws), peer, now);
-      if (!data) return;
+      if (!data) return record("invalidPacket");
       if (data.t === "s" && (!ws.room || !acceptPose(ws, data.p))) return;
       if (matches && data.t === "s") {
         if (!ws.member || !ws.links.size) return;
@@ -359,6 +369,16 @@ app.get("/version", (req, res) => {
   res.json({ commit: /^[a-f0-9]{40}$/i.test(sha) ? sha : null, serverMatches: !!matches, movementMode });
 });
 
+// Internal Compose interface only. Never route through the public gateway.
+if (process.env.LOCAL_SECURITY_FEED === "1") {
+  http.createServer((req,res)=>{
+    if(req.method !== "GET" || req.url !== "/snapshot") return res.writeHead(404).end();
+    res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"});
+    res.end(JSON.stringify({...security.snapshot(),players:new Set([...relays.values()]
+      .filter(current).map(ws=>ws.account.uid)).size,started, movementMode,serverMatches:!!matches}));
+  }).listen(9100);
+}
+const started=Date.now();
 const httpServer = http.createServer(app);
 let peerSocket = null;
 const peerServer = ExpressPeerServer(httpServer, {
@@ -380,12 +400,12 @@ peerServer.on("connection", async (client) => {
   const token = client.getToken();
 
   const uid = await checkToken(token);
-  if (!uid) return kick(client, "login required");
+  if (!uid) { record("loginRejected"); return kick(client, "login required"); }
 
   const row = await getProfile(uid, token);
-  if (!row) return kick(client, "could not verify account"); // lookup failed: fail closed
+  if (!row) { record("accountCheckFailed"); return kick(client, "could not verify account"); } // lookup failed: fail closed
   const equip = equipOf(row);
-  if (equip.banned) { markBanned(id); return kick(client, "banned"); }
+  if (equip.banned) { record("bannedJoin"); markBanned(id); return kick(client, "banned"); }
 
   if (Date.now() < (kickedUntil.get(uid) || 0)) return kick(client, "kicked");
 
