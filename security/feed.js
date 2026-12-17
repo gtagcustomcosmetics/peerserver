@@ -27,12 +27,13 @@ function verifier(key=publicKey,clock=Date.now){
   };
 }
 
-function install(app,security,authorize=verifier()){
+function install(app,security,authorize=verifier(),activity=()=>undefined){
   app.post(path,(req,res)=>{
     res.set("Cache-Control","private, no-store");
     if(!authorize(req.get("Authorization")))return res.status(403).end();
     const {history,counts}=security.snapshot();
-    res.json({version:1,history,counts});
+    const live=activity();
+    res.json({version:1,history,counts,...(live ? {activity:live} : {})});
   });
 }
 

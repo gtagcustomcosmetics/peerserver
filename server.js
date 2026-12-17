@@ -179,6 +179,7 @@ async function moderate(ws, m) {
 }
 
 // ---------- game data relay: players send to the server, the server passes it on ----------
+const metrics = require("./security/activity");
 const relays = new Map(); // peer id -> socket
 const out = (ws, o) => {
   if (ws.readyState !== 1) return;
@@ -265,7 +266,7 @@ relayServer.on("connection", (ws) => {
   ws.alive = true;
   let busy = false, count = 0, windowStart = Date.now();
   const authTimer = setTimeout(() => { if (!ws.peerId) ws.close(); }, 15000);
-  ws.on("pong", () => { ws.alive = true; });
+  ws.on("pong", data => { ws.alive = true; metrics.pong(ws,data); });
   ws.on("error", () => {});
   ws.on("message", async (buf) => {
     const now = Date.now();
@@ -356,7 +357,7 @@ setInterval(() => {
   relayServer.clients.forEach((ws) => {
     if (!ws.alive) return ws.terminate();
     ws.alive = false;
-    ws.ping();
+    if(ws.readyState===1) metrics.ping(ws);
   });
 }, 10000).unref();
 
@@ -366,7 +367,15 @@ app.set("trust proxy", true);
 // Bind only on the designated Render service, outside game CORS routes.
 const alertFeed = require("./security/feed");
 if (process.env.RENDER_EXTERNAL_HOSTNAME === alertFeed.host) {
-  alertFeed.install(app,security);
+  const snapshot=()=>metrics.activity(relays,current);
+  let peak=0;
+  setInterval(()=>{peak=Math.max(peak,snapshot().players)},1000).unref();
+  alertFeed.install(app,security,undefined,()=>{
+    const live=snapshot();
+    const result={...live,peak:Math.max(peak,live.players)};
+    peak=0;
+    return result;
+  });
   record("monitorStarted");
 }
 app.use((req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
