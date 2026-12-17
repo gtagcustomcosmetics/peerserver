@@ -1,5 +1,6 @@
 const { movementGuard } = require("./movement");
-const acceptPose = movementGuard({ mode: process.env.MOVEMENT_MODE });
+const movementMode = process.env.MOVEMENT_MODE ?? "observe";
+const acceptPose = movementGuard({ mode: movementMode });
 const { packet, allowed } = require("./policy");
 const request = (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(5000) });
 const express = require("express");
@@ -243,7 +244,7 @@ setInterval(() => {
   }
 }, 5000).unref();
 
-const matches = process.env.SERVER_MATCHES === "1"
+const matches = (process.env.SERVER_MATCHES ?? "1") === "1"
   ? require("./matches").createMatches({ send:out, hostFor, current }) : null;
 if (matches) setInterval(matches.tick,50).unref();
 
@@ -355,7 +356,7 @@ app.use((req, res, next) => { res.set("Access-Control-Allow-Origin", "*"); res.s
 app.get("/", (req, res) => res.send("ok"));
 app.get("/version", (req, res) => {
   const sha = process.env.RENDER_GIT_COMMIT;
-  res.json({ commit: /^[a-f0-9]{40}$/i.test(sha) ? sha : null });
+  res.json({ commit: /^[a-f0-9]{40}$/i.test(sha) ? sha : null, serverMatches: !!matches, movementMode });
 });
 
 const httpServer = http.createServer(app);

@@ -38,11 +38,14 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
   }).listen(0,"127.0.0.1");
   await once(auth,"listening");
   const child = spawn(process.execPath,["server.js"],{env:{...process.env,
-    SERVER_MATCHES:"1", MOVEMENT_MODE:"enforce", PORT:"18999", LOBBY_PREFIX:"web_tag-server1", SUPABASE_KEY:"test",
+    MOVEMENT_MODE:"enforce", PORT:"18999", LOBBY_PREFIX:"web_tag-server1", SUPABASE_KEY:"test",
     SUPABASE_URL:"http://127.0.0.1:"+auth.address().port},stdio:["ignore","pipe","inherit"]});
   const sockets=[];
   t.after(()=>{for(const s of sockets)s.terminate();child.kill();auth.close();auth.closeAllConnections()});
   await once(child.stdout,"data");
+  const version=await (await fetch("http://127.0.0.1:18999/version")).json();
+  assert.equal(version.serverMatches,true);
+  assert.equal(version.movementMode,"enforce");
   const connect = async path=>{
     const socket=new WS("ws://127.0.0.1:18999"+path);
     sockets.push(socket);

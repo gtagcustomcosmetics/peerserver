@@ -61,11 +61,11 @@ positions until a valid sample arrives.
 Run `node --test movement.test.js` for the timing tests. The isolated relay test
 in RELAY_REVIEW.md also checks pose delivery with enforcement enabled.
 
-## Server-controlled match trial
+## Server-controlled matches
 
-Use matching codex/relay-matches checkouts for the game and relay. Server match
-control is enabled in Compose. Running server.js directly requires
-`SERVER_MATCHES=1` to enable it. Reload both clients after changing the setting.
+Use matching main checkouts for the game and relay. Server match control is
+enabled by default. Set `SERVER_MATCHES=0` to restore host control. Check
+`/version` for the running commit, serverMatches and movementMode. Reload both clients after changing the setting.
 A client on the older Render relay continues to use its legacy host logic.
 
 Join the same private room with separate accounts. The leaderboard should say
