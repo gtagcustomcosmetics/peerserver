@@ -1,0 +1,107 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const http = require("node:http");
+const { once } = require("node:events");
+const { spawn } = require("node:child_process");
+const { setTimeout: delay } = require("node:timers/promises");
+const WS = require("ws");
+const { packet } = require("./policy");
+
+test("message policy preserves valid poses and limits rate, scope and size", () => {
+  const ws = { rates:{}, account:{uid:"test",equip:{stick:0,badge:0}} };
+  const send = d => packet(ws,d,false,"test",1);
+  const pose = {t:"s",p:[0,1,2],h:[0,0,0,0,0,0],s:1,r:0,hr:0,hp:0};
+  assert.deepEqual(send(pose),pose);
+  assert.equal(send({...pose,p:[0,NaN,1]}),null);
+  assert.equal(send({...pose,s:2}),null);
+  for(let i=0;i<30;i++) send(pose);
+  assert.equal(send(pose),null);
+  for(const t of ["host","mesh","peers","full","g","unknown"]) assert.equal(send({t}),null);
+  assert.equal(send({t:"chat",m:"a".repeat(61)}),null);
+  assert.equal(send({t:"chat",m:"hello"}).m,"hello");
+  assert.equal(send({t:"chat",m:"again"}),null);
+});
+
+test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, async t => {
+  const accounts = { alpha:"owner", beta:"player", gamma:"mod", blocked:"player", offline:"player" };
+  const auth = http.createServer((req,res)=>{
+    const token = req.headers.authorization.slice(7);
+    const id = token === "renewed" ? "beta" : token;
+    const reply = x => res.end(JSON.stringify(x));
+    if(!Object.hasOwn(accounts,id)){ res.statusCode=401; return reply({}); }
+    if(req.url.startsWith("/auth/")) return reply({id});
+    if(req.url.includes("/bans")){
+      if(id==="offline") res.statusCode=503;
+      return reply(id==="blocked"?[{user_id:id}]:[]);
+    }
+    reply([{role:accounts[id],stick:2,badge:1}]);
+  }).listen(0,"127.0.0.1");
+  await once(auth,"listening");
+  const child = spawn(process.execPath,["server.js"],{env:{...process.env,
+    PORT:"18999", LOBBY_PREFIX:"web_tag-server1", SUPABASE_KEY:"test",
+    SUPABASE_URL:"http://127.0.0.1:"+auth.address().port},stdio:["ignore","pipe","inherit"]});
+  const sockets=[];
+  t.after(()=>{for(const s of sockets)s.terminate();child.kill();auth.close();auth.closeAllConnections()});
+  await once(child.stdout,"data");
+  const connect = async path=>{
+    const socket=new WS("ws://127.0.0.1:18999"+path);
+    sockets.push(socket);
+    socket.queue=[];
+    socket.on("message",b=>socket.queue.push(JSON.parse(b)));
+    socket.sendJSON=x=>socket.send(JSON.stringify(x));
+    socket.next=async()=>{
+      for(let i=0;i<250 && !socket.queue.length;i++)await delay(10);
+      assert.ok(socket.queue.length,"expected message on "+path.split("?")[0]);
+      return socket.queue.shift();
+    };
+    await once(socket,"open");
+    return socket;
+  };
+  const peer=(id,token)=>connect("/peerjs/peerjs?key=peerjs&id="+id+"&token="+token);
+  const join=async(id,token)=>{
+    const broker=await peer(id,token);
+    const relay=await connect("/relay");
+    relay.sendJSON({s:"auth",id,token});
+    assert.equal((await relay.next()).s,"ready");
+    return {broker,relay};
+  };
+  for(const token of ["invalid","blocked","offline"]){
+    const rejected=await peer(token,token);
+    await once(rejected,"close",{signal:AbortSignal.timeout(3000)});
+    const status=await fetch("http://127.0.0.1:18999/who/"+token);
+    if(token==="blocked")assert.deepEqual(await status.json(),{banned:true});
+    else assert.equal(status.status,404);
+  }
+  const room="web_tag-server1-r";
+  const {relay:host}=await join(room,"alpha");
+  const {relay:guest,broker}=await join("guest","beta");
+  const other=await join(room+"-pub-2","gamma");
+  guest.sendJSON({s:"open",to:room});
+  assert.equal((await guest.next()).s,"opened");
+  assert.equal((await host.next()).s,"conn");
+  guest.sendJSON({s:"open",to:room+"-pub-2"});
+  assert.equal((await guest.next()).s,"nopeer");
+  guest.sendJSON({s:"d",to:[room],d:{t:"host"}});
+  guest.sendJSON({s:"d",to:[room],d:{t:"hi",name:"Test",id:room,stick:2,badge:1}});
+  const hi=(await host.next()).d;
+  assert.equal(hi.id,"guest");assert.equal(hi.stick,0);assert.equal(hi.badge,0);
+  host.sendJSON({s:"d",to:["guest"],d:{t:"c"}});
+  assert.equal((await guest.next()).d.badge,1);
+  guest.sendJSON({s:"mod",act:"kick",target:room});
+  assert.equal((await guest.next()).s,"modres");
+  guest.sendJSON({s:"refresh",token:"renewed"});
+  await delay(100);
+  const fresh=await connect("/relay");
+  fresh.sendJSON({s:"auth",id:"guest",token:"renewed"});
+  assert.equal((await fresh.next()).s,"ready");
+  const closed=once(fresh,"close",{signal:AbortSignal.timeout(3000)});
+  broker.close();await closed;
+  assert.equal(other.relay.readyState,WS.OPEN);
+  // Force a ban in the mock account store without asking /who to refresh.
+  accounts.gamma = "banned";
+  const gone = once(other.relay,"close",{signal:AbortSignal.timeout(40000)});
+  const heartbeat = setInterval(()=>other.broker.sendJSON({type:"HEARTBEAT"}),2000);
+  t.after(()=>clearInterval(heartbeat));
+  await gone;
+  assert.ok(other.relay.queue.some(m=>m.s==="kicked" && m.msg==="banned"));
+});

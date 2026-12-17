@@ -1,3 +1,5 @@
+const { packet, allowed } = require("./policy");
+const request = (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(5000) });
 const express = require("express");
 const http = require("http");
 const { ExpressPeerServer } = require("peer");
@@ -16,7 +18,8 @@ const byUser = new Map();      // Supabase user id -> the one live (non-lobby) c
 const verified = new Map();    // peer id -> { client, uid, token, equip, at }  (only filled after the login checks out)
 const bannedPeers = new Map(); // peer id -> true for a while after a ban kick, so players still connected to it can drop it
 
-const isLobbyPeer = (id) => String(id).startsWith(LOBBY_PREFIX);
+const isLobbyPeer = (id) => typeof id === "string" && id.startsWith(LOBBY_PREFIX) &&
+  /^-r(?:-pub-(?:[2-9]|[12][0-9]|30)|-room-[A-Z0-9]{1,16})?$/.test(id.slice(LOBBY_PREFIX.length));
 function markBanned(id) {
   bannedPeers.set(id, true);
   const t = setTimeout(() => bannedPeers.delete(id), 10 * 60 * 1000);
@@ -25,12 +28,12 @@ function markBanned(id) {
 
 // Ask Supabase whether this login token is real. Returns the user id, or null.
 async function checkToken(token) {
-  if (!token || token === "none") return null;
+  if (typeof token !== "string" || !token || token.length > 8192 || token === "none") return null;
   try {
-    const r = await fetch(SB_URL + "/auth/v1/user", { headers: sbHeaders(token) });
+    const r = await request(SB_URL + "/auth/v1/user", { headers: sbHeaders(token) });
     if (!r.ok) return null;
     const u = await r.json();
-    return u && u.id ? u.id : null;
+    return typeof u?.id === "string" && u.id ? u.id : null;
   } catch (e) {
     return null; // can't verify = no entry
   }
@@ -42,10 +45,12 @@ async function getProfile(uid, token) {
   const row = await readProfile(uid, token);
   if (!row) return row;
   try { // bans made with the Ban button live in their own table
-    const r = await fetch(SB_URL + "/rest/v1/bans?select=user_id&user_id=eq." + encodeURIComponent(uid), { headers: sbHeaders(token) });
-    const bans = r.ok ? await r.json() : [];
+    const r = await request(SB_URL + "/rest/v1/bans?select=user_id&user_id=eq." + encodeURIComponent(uid), { headers: sbHeaders(token) });
+    if (!r.ok) return null;
+    const bans = await r.json();
+    if (!Array.isArray(bans)) return null;
     if (Array.isArray(bans) && bans.length) row.role = "banned";
-  } catch (e) {}
+  } catch (e) { return null; }
   return row;
 }
 
@@ -53,11 +58,11 @@ async function readProfile(uid, token) {
   const base = SB_URL + "/rest/v1/profiles?id=eq." + encodeURIComponent(uid) + "&select=";
   try {
     const fields = "role,roles,stick,badge";
-    let r = await fetch(base + fields + (process.env.RELAY_METRICS === "1" ? ",username" : ""), { headers: sbHeaders(token) });
-    if (!r.ok) r = await fetch(base + "role,roles", { headers: sbHeaders(token) }); // stick/badge columns not created yet
+    let r = await request(base + fields + (process.env.RELAY_METRICS === "1" ? ",username" : ""), { headers: sbHeaders(token) });
+    if (r.status === 400) r = await request(base + "role,roles", { headers: sbHeaders(token) }); // stick/badge columns not created yet
     if (!r.ok) return null;
     const rows = await r.json();
-    return (Array.isArray(rows) && rows[0]) || {};
+    return Array.isArray(rows) ? rows[0] || {} : null;
   } catch (e) {
     return null;
   }
@@ -71,18 +76,23 @@ function equipOf(row) {
   if (!roles.includes(role0)) roles.push(role0);
   const banned = roles.includes("banned");
   const st = +row.stick, bd = +row.badge;
+  const grant = r => !banned && (roles.includes("owner") || roles.includes(r));
   return {
     role: banned ? "banned" : role0,
     roles,
-    stick: st === 1 || st === 2 ? st : 0,
-    badge: bd === 1 || bd === 2 ? bd : 0,
+    stick: (st === 1 && grant("mod")) || (st === 2 && grant("manager")) ? st : 0,
+    badge: (bd === 1 && grant("owner")) || (bd === 2 && grant("cc")) ? bd : 0,
     banned,
   };
 }
 
 // Tell the client why, then close its connection.
 function kick(client, msg) {
-  closeRelay(client.getId());
+  const id = client.getId();
+  if (verified.get(id)?.client === client) {
+    verified.delete(id);
+    closeRelay(id);
+  }
   try { client.send({ type: "ERROR", payload: { msg } }); } catch (e) {}
   try { client.getSocket().close(); } catch (e) {}
 }
@@ -95,7 +105,7 @@ const reportTimes = new Map(); // account id -> recent report times
 const text = (s, n) => (typeof s === "string" ? s.slice(0, n) : "");
 async function insert(table, row, token) {
   try {
-    const r = await fetch(SB_URL + "/rest/v1/" + table, {
+    const r = await request(SB_URL + "/rest/v1/" + table, {
       method: "POST",
       headers: { ...sbHeaders(token), "Content-Type": "application/json", Prefer: "return=minimal" },
       body: JSON.stringify(row),
@@ -110,7 +120,6 @@ function removeAccount(uid, msg, ms) {
     const ws = relays.get(id);
     if (ws) out(ws, { s: "kicked", msg, ms });
     if (!ms) markBanned(id);
-    verified.delete(id);
     kick(v.client, msg);
   }
 }
@@ -118,13 +127,13 @@ async function moderate(ws, m) {
   const say = (msg) => out(ws, { s: "modres", msg });
   const me = verified.get(ws.peerId), them = verified.get(m.target);
   if (!me) return say("Please reconnect");
-  if (!them) return say("That player already left");
+  if (!them || !ws.links.has(m.target)) return say("That player already left");
   if (me.uid === them.uid) return say("That's you");
   const mine = await getProfile(me.uid, me.token);
-  if (!mine) return say("Could not check your account");
+  if (!mine || !current(ws) || verified.get(m.target) !== them || !ws.links.has(m.target)) return say("Could not check your account");
   const roles = equipOf(mine).roles;
   const owner = roles.includes("owner"), mod = owner || roles.includes("mod");
-  if (roles.includes("banned")) return;
+  if (roles.includes("banned")) return removeAccount(me.uid, "banned", 0);
 
   if (m.act === "report") {
     if (!REASONS.includes(m.reason) || (m.reason === "other" && !mod)) return;
@@ -141,7 +150,9 @@ async function moderate(ws, m) {
   if ((m.act !== "kick" || !mod) && (m.act !== "ban" || !owner)) return say("You can't do that");
   // the target's role: the newer of what we saw at login and a fresh read
   const theirs = await getProfile(them.uid, them.token);
-  const theirRoles = theirs ? equipOf(theirs).roles : them.equip.roles;
+  if (!theirs || !current(ws) || verified.get(m.target) !== them || !ws.links.has(m.target))
+    return say("Could not verify players");
+  const theirRoles = equipOf(theirs).roles;
   if (theirRoles.includes("owner") || (theirRoles.includes("mod") && !owner)) return say("You can't do that to them");
 
   if (m.act === "kick") {
@@ -179,16 +190,60 @@ function closeRelay(id) {
 async function relayAuth(id, token) {
   for (let i = 0; i < 40; i++) { // the PeerJS login check may still be running
     const v = verified.get(id);
-    if (v && (v.token === token || (await checkToken(token)) === v.uid)) return true;
+    if (active(v)) {
+      if (v.token === token) return v;
+      // A browser can renew its session while the relay is reconnecting.
+      if (v.reconnecting) return false;
+      v.reconnecting = true;
+      try {
+        if (await checkToken(token) !== v.uid || !active(v)) return false;
+        v.token = token;
+        return v;
+      } finally { v.reconnecting = false; }
+    }
     if (v) return false;
     await new Promise((r) => setTimeout(r, 250));
   }
   return false;
 }
 
+function active(v) {
+  return v && v.client.getSocket()?.readyState === 1 && !v.equip.banned &&
+    Date.now() >= (kickedUntil.get(v.uid) || 0) && Date.now() - v.checked < 60000;
+}
+function current(ws) {
+  return relays.get(ws.peerId) === ws && verified.get(ws.peerId) === ws.account && active(ws.account);
+}
+
+// The original peer remains connected when it takes over a departed host's lobby.
+function hostFor(ws) {
+  const host = ws.room && verified.get(ws.room);
+  return active(host) && host.uid === ws.account.uid;
+}
+async function recheck(id, v, token) {
+  const previous = v.token;
+  const uid = await checkToken(token);
+  const row = uid === v.uid && await getProfile(uid, token);
+  if (verified.get(id) !== v || v.token !== previous) return;
+  if (!row) return kick(v.client, "login required");
+  const equip = equipOf(row);
+  if (equip.banned) return removeAccount(uid, "banned", 0);
+  Object.assign(v, { token, equip, at: Date.now(), checked: Date.now() });
+}
+setInterval(() => {
+  for (const [id, v] of verified) {
+    if (!active(v)) kick(v.client, "login required");
+    else if (!v.checking && Date.now() - v.checked >= 30000) {
+      v.checking = true;
+      recheck(id, v, v.token).finally(() => { v.checking = false; });
+    }
+  }
+}, 5000).unref();
+
 const relayServer = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
 relayServer.on("connection", (ws) => {
   ws.links = new Set();
+  ws.rates = Object.create(null);
   ws.peerId = null;
   ws.alive = true;
   let busy = false, count = 0, windowStart = Date.now();
@@ -198,7 +253,7 @@ relayServer.on("connection", (ws) => {
   ws.on("message", async (buf) => {
     const now = Date.now();
     if (now - windowStart > 1000) { windowStart = now; count = 0; }
-    if (++count > 300) return; // flood protection
+    if (++count > 300) return ws.close(1008); // flood protection
     let m;
     try { m = JSON.parse(buf); } catch (e) { return; }
     if (!m || typeof m !== "object") return;
@@ -206,7 +261,10 @@ relayServer.on("connection", (ws) => {
     if (!ws.peerId) {
       if (busy || m.s !== "auth" || typeof m.id !== "string" || typeof m.token !== "string") return;
       busy = true;
-      if (!(await relayAuth(m.id, m.token)) || ws.readyState !== 1) return ws.close();
+      const account = await relayAuth(m.id, m.token);
+      if (!account || verified.get(m.id) !== account || ws.readyState !== 1) return ws.close();
+      ws.account = account;
+      ws.room = account.room;
       closeRelay(m.id); // a reconnect replaces the old socket
       ws.peerId = m.id;
       relays.set(m.id, ws);
@@ -215,20 +273,35 @@ relayServer.on("connection", (ws) => {
       return out(ws, { s: "ready" });
     }
 
+    if (!current(ws)) return ws.close();
+    if (m.s === "refresh") {
+      if (m.token === ws.account.token || !allowed(ws, "refresh", 1, now) || ws.refreshing) return;
+      ws.refreshing = true;
+      try { await recheck(ws.peerId, ws.account, m.token); }
+      finally { ws.refreshing = false; }
+      return;
+    }
     if (m.s === "mod") {
-      if (ws.moderating) return;
+      if (ws.moderating || !allowed(ws, "mod", 2, now)) return;
       ws.moderating = true;
       try { await moderate(ws, m); } catch (e) { console.log("moderation failed", e); }
       ws.moderating = false;
     } else if (m.s === "d" && Array.isArray(m.to)) {
-      // "from" is set here, so nobody can pretend to be the host or another player
+      if (buf.length > 8192 || !allowed(ws, "data", 90, now)) return;
+      const alias = typeof m.d?.id === "string" ? verified.get(m.d.id) : null;
+      const peer = alias && alias.uid === ws.account.uid && alias.room === ws.room ? m.d.id : ws.peerId;
+      const data = packet(ws, m.d, hostFor(ws), peer, now);
+      if (!data) return;
       new Set(m.to.slice(0, 16)).forEach((to) => {
         const other = ws.links.has(to) && relays.get(to);
-        if (other) out(other, { s: "d", from: ws.peerId, d: m.d });
+        if (other && current(other)) out(other, { s: "d", from: ws.peerId, d: data });
       });
     } else if (m.s === "open" && typeof m.to === "string" && m.to !== ws.peerId) {
       const other = relays.get(m.to);
-      if (!other || ws.links.size >= 32) return out(ws, { s: "nopeer", id: m.to });
+      if (!allowed(ws, "open", 20, now) || !other || !current(other) ||
+          !other.room || (ws.room ? ws.room !== other.room : m.to !== other.room) ||
+          ws.links.size >= 32 || other.links.size >= 32) return out(ws, { s: "nopeer", id: m.to });
+      ws.account.room = ws.room = other.room;
       ws.links.add(m.to);
       other.links.add(ws.peerId);
       out(other, { s: "conn", from: ws.peerId });
@@ -290,8 +363,10 @@ peerServer.on("connection", async (client) => {
 
   if (Date.now() < (kickedUntil.get(uid) || 0)) return kick(client, "kicked");
 
+  if (client.getSocket()?.readyState !== 1) return;
+  bannedPeers.delete(id);
   client.uid = uid;
-  verified.set(id, { client, uid, token, equip, name:row.username, at: Date.now() });
+  verified.set(id, { client, uid, token, equip, name:row.username, room:isLobbyPeer(id) ? id : null, checked:Date.now(), at: Date.now() });
 
   // One connection per account: the newest one wins, the older one is dropped.
   // Lobby peers (ids that carry the lobby name) are exempt: when the host leaves, another player's
@@ -306,7 +381,7 @@ peerServer.on("connection", async (client) => {
 peerServer.on("disconnect", (client) => {
   const id = client.getId();
   const v = verified.get(id);
-  if (v && v.client === client) verified.delete(id);
+  if (v && v.client === client) { verified.delete(id); closeRelay(id); }
   if (client.uid && byUser.get(client.uid) === client) byUser.delete(client.uid);
 });
 
@@ -315,13 +390,16 @@ app.get("/who/:id", async (req, res) => {
   const id = req.params.id;
   if (bannedPeers.has(id)) return res.json({ banned: true });
   const v = verified.get(id);
-  if (!v) return res.status(404).json({});
+  if (!active(v)) return res.status(404).json({});
   if (Date.now() - v.at > 10000) { // re-read at most every 10s, so role / stick / badge / ban changes show up quickly
-    const row = await getProfile(v.uid, v.token);
-    if (row) {
-      v.equip = equipOf(row);
-      v.at = Date.now();
-      if (v.equip.banned) { markBanned(id); kick(v.client, "banned"); return res.json({ banned: true }); } // banned mid-session: out
+    v.pendingProfile ??= getProfile(v.uid, v.token).finally(() => { v.pendingProfile = null; });
+    const row = await v.pendingProfile;
+    if (!row || verified.get(id) !== v) return res.status(503).json({});
+    v.equip = equipOf(row);
+    v.at = Date.now();
+    if (v.equip.banned) {
+      removeAccount(v.uid, "banned", 0);
+      return res.json({ banned: true });
     }
   }
   const e = v.equip;

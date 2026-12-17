@@ -1,3 +1,4 @@
+const fs = require("node:fs");
 const express=require('express'), app=express();
 const html=fs.readFileSync('/game/index.html','utf8');
 const tunneled=html.replace("host:'peerserver-fr27.onrender.com'","host:location.hostname");
