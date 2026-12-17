@@ -362,6 +362,12 @@ setInterval(() => {
 
 const app = express();
 app.set("trust proxy", true);
+// Bind only on the designated Render service, outside game CORS routes.
+const alertFeed = require("./security/feed");
+if (process.env.RENDER_EXTERNAL_HOSTNAME === alertFeed.host) {
+  alertFeed.install(app,security);
+  record("monitorStarted");
+}
 app.use((req, res, next) => { res.set("Access-Control-Allow-Origin", "*"); res.set("Cache-Control", "no-store"); next(); });
 app.get("/", (req, res) => res.send("ok"));
 app.get("/version", (req, res) => {

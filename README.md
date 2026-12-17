@@ -99,8 +99,7 @@ can also send ignored match messages. Review events before taking action.
 
 Production checks run every five minutes and cover the Cloudflare game HTML,
 Render version settings and a relay ping. These probes generate traffic and
-can keep an idle service awake. They do not retrieve private production logs
-or test authenticated gameplay. After three failed checks, watch records an
+can keep an idle service awake. They do not test authenticated gameplay. After three failed checks, watch records an
 alert, then a recovery on the next successful check. A local network outage
 can affect both production checks.
 
@@ -108,4 +107,29 @@ The optional local chat integration runs security/digest.py on the Mac. It
 consumes unseen alerts up to 24 hours old and stores the cursor under
 ~/.local/state/webtag-monitor. To inspect without consuming, use the
 dashboard. The chat schedule is device-specific. Docker must be running
-for data collection. No external alert destination is configured.
+for data collection. No email or external chat webhook is configured.
+
+## Authenticated production monitoring
+
+The Render relay serves only aggregate counters and a ring of the last 256
+threshold events at POST /monitor/v1/alerts on the designated service.
+A monitorStarted event marks each new process. No gameplay requests, IPs,
+identities, message text or credentials are returned. The endpoint is read-only,
+does not use browser cookies, and requires a fresh Ed25519 signature over a
+fixed purpose, method, HTTPS URL, timestamp and unique request ID. Signatures
+expire after one minute and are single-use within that process. Never log the
+Authorization header. Access to this feed conveys no administrative rights.
+
+Only the public verification key belongs in Git. The private key stays in
+the watch container's persistent volume as /data/render-monitor.pem (0600).
+RENDER_ALERTS=1 enables collection on that monitor only. Keep this volume
+private and do not remove it on a routine Compose restart. To revoke access
+replace the public key with a newly generated monitor public key and redeploy
+the relay, or disable the endpoint. Update the local monitor with the matching
+private key and verify signed collection. Never copy private key material
+into a project checkout, chat, or build context.
+
+The monitor polls once per minute. Three consecutive failed polls generate
+a feed outage alert. A restart clears uncollected server events. The local
+watcher deduplicates collected events in its volume. The chat digest looks
+back 24 hours. These alerts are operational signals, not a durable audit log.

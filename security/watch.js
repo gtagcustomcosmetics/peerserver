@@ -22,11 +22,11 @@ function tracker(history=[],save=()=>{},clock=Date.now) {
     if(failed===3 || (ok && last?.state==="unreachable"))
       append({source,key:ok?"recovered":"unreachable",id:randomUUID(),at:clock()});
   }
-  function ingest(snapshot) {
+  function ingest(snapshot,source="Docker") {
     for(const {key,id,at} of snapshot.history) {
       if(Object.hasOwn(limits,key) && typeof id==="string" && /^[a-f0-9-]{36}$/.test(id)
         && Number.isSafeInteger(at) && at>clock()-86400000 && at<=clock()+10000)
-        append({source:"Docker",key,id,at,count:limits[key]});
+        append({source,key,id,at,count:limits[key]});
     }
   }
   return {checks,history,check,ingest};
@@ -60,7 +60,7 @@ function start() {
     fs.writeFileSync(file+".tmp",JSON.stringify(history),{mode:0o600});
     fs.renameSync(file+".tmp",file);
   });
-  let local=null;
+  let local=null,production=null;
   function poll(name,interval,probe) {
     async function run(){
       let ok=false;
@@ -86,6 +86,20 @@ function start() {
     const html=await (await read("https://webtag.gtagcustomcosmetics.workers.dev/")).text();
     if(!html.includes("serverMatches") || !html.includes("signInWithPassword"))throw Error("Unexpected build");
   });
+  if(process.env.RENDER_ALERTS==="1"){
+    const {collect}=require("./feed");
+    poll("Render alerts",60000,async()=>{
+      const snapshot=await collect(fs.readFileSync("/data/render-monitor.pem"));
+      const counts={};
+      for(const key of Object.keys(limits)){
+        const value=snapshot.counts[key];
+        if(!Number.isSafeInteger(value) || value<0)throw Error("Invalid counter");
+        counts[key]=value;
+      }
+      state.ingest(snapshot,"Render");
+      production={counts,limits,at:Date.now()};
+    });
+  }
   const pages={"/":"index.html","/app.js":"app.js","/style.css":"style.css"};
   http.createServer((req,res)=>{
     if(req.method!=="GET" || !["127.0.0.1:19001","localhost:19001"].includes(req.headers.host)
@@ -95,7 +109,7 @@ function start() {
     res.setHeader("X-Content-Type-Options","nosniff");
     if(req.url==="/status"){
       res.setHeader("Content-Type","application/json");
-      res.end(JSON.stringify({local,history:state.history,checks:state.checks}));
+      res.end(JSON.stringify({local,production,history:state.history,checks:state.checks}));
     } else if(Object.hasOwn(pages,req.url)){
       res.setHeader("Content-Type",req.url==="/"?"text/html; charset=utf-8":req.url==="/app.js"?"text/javascript":"text/css");
       res.end(fs.readFileSync(__dirname+"/"+pages[req.url]));

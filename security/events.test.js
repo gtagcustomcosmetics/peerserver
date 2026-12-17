@@ -25,3 +25,31 @@ test("incident and recovery each fire once; alerts deduplicated after restart",(
 test("dashboard script parses",()=>{
   new (require("node:vm").Script)(require("node:fs").readFileSync(__dirname+"/app.js","utf8"));
 });
+const {generateKeyPairSync}=require("node:crypto");
+const {install,verifier,authorization,path}=require("./feed");
+test("feed accepts only current, one-use requests signed by the monitor",async t=>{
+  const pair=generateKeyPairSync("ed25519"),other=generateKeyPairSync("ed25519");
+  const app=require("express")(),eventsMock=events(Date.now,()=>{});
+  eventsMock.record("monitorStarted");
+  install(app,eventsMock,verifier(pair.publicKey));
+  const server=app.listen(0,"127.0.0.1");
+  t.after(()=>{server.close();server.closeAllConnections()});
+  await require("node:events").once(server,"listening");
+  const read=token=>fetch("http://127.0.0.1:"+server.address().port+path,
+    {method:"POST",headers:token?{Authorization:token}:{}});
+  for(const token of [null,authorization(other.privateKey),authorization(pair.privateKey,Date.now()-120000)]){
+    assert.equal((await read(token)).status,403);
+  }
+  const auth=authorization(pair.privateKey);
+  const r=await read(auth);
+  assert.equal(r.status,200);
+  assert.match(r.headers.get("cache-control"),/no-store/);
+  const snapshot=await r.json();
+  assert.deepEqual(Object.keys(snapshot).sort(),["counts","history","version"]);
+  const state=tracker();
+  state.ingest(snapshot,"Render");state.ingest(snapshot,"Render");
+  assert.equal(state.history.length,1);
+  assert.equal(state.history[0].source,"Render");
+  assert.equal(state.history[0].key,"monitorStarted");
+  assert.equal((await read(auth)).status,403);
+});

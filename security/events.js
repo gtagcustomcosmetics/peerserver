@@ -3,7 +3,7 @@ const { randomUUID } = require("node:crypto");
 
 // Fixed event names only. Never persist request parameters or player identifiers.
 const limits = Object.freeze({
-  loginRejected: 10, bannedJoin: 3, relayRejected: 10, accountCheckFailed: 3,
+  monitorStarted: 1, loginRejected: 10, bannedJoin: 3, relayRejected: 10, accountCheckFailed: 3,
   moderationDenied: 3, moderationFailed: 1, floodDisconnect: 1,
   packetLimited: 20, invalidPacket: 20, matchOverride: 5,
   movementFlag: 6, reportFiled: 3, playerKicked: 1, playerBanned: 1
