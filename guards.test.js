@@ -38,7 +38,7 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
   }).listen(0,"127.0.0.1");
   await once(auth,"listening");
   const child = spawn(process.execPath,["server.js"],{env:{...process.env,
-    MOVEMENT_MODE:"enforce", PORT:"18999", LOBBY_PREFIX:"web_tag-server1", SUPABASE_KEY:"test",
+    SERVER_MATCHES:"1", MOVEMENT_MODE:"enforce", PORT:"18999", LOBBY_PREFIX:"web_tag-server1", SUPABASE_KEY:"test",
     SUPABASE_URL:"http://127.0.0.1:"+auth.address().port},stdio:["ignore","pipe","inherit"]});
   const sockets=[];
   t.after(()=>{for(const s of sockets)s.terminate();child.kill();auth.close();auth.closeAllConnections()});
@@ -47,7 +47,11 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
     const socket=new WS("ws://127.0.0.1:18999"+path);
     sockets.push(socket);
     socket.queue=[];
-    socket.on("message",b=>socket.queue.push(JSON.parse(b)));
+    socket.states=[];
+    socket.on("message",b=>{
+      const msg=JSON.parse(b);
+      (msg.s==="match"?socket.states:socket.queue).push(msg);
+    });
     socket.sendJSON=x=>socket.send(JSON.stringify(x));
     socket.next=async()=>{
       for(let i=0;i<250 && !socket.queue.length;i++)await delay(10);
@@ -62,7 +66,9 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
     const broker=await peer(id,token);
     const relay=await connect("/relay");
     relay.sendJSON({s:"auth",id,token});
-    assert.equal((await relay.next()).s,"ready");
+    const ready=await relay.next();
+    assert.equal(ready.s,"ready");
+    assert.equal(ready.matches,true);
     return {broker,relay};
   };
   for(const token of ["invalid","blocked","offline"]){
@@ -94,6 +100,30 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
   assert.equal((await host.next()).d.p[0],4.1);
   host.sendJSON({s:"d",to:["guest"],d:{t:"c"}});
   assert.equal((await guest.next()).d.badge,1);
+  // Guest requests and legacy peer-authored state must have no effect.
+  guest.sendJSON({s:"mode",mode:"tag"});
+  host.sendJSON({s:"d",to:["guest"],d:{t:"g",mode:"tag",phase:"over",
+    tagged:["guest"],frozen:[],eliminated:[],winner:room}});
+  await delay(100);
+  assert.equal(guest.states.at(-1).mode,"free");
+  assert.equal(guest.queue.length,0);
+  host.sendJSON({s:"mode",mode:"tag"});
+  await delay(100);
+  const initial=host.states.at(-1);
+  assert.equal(initial.phase,"play");
+  assert.equal(initial.mode,"tag");
+  assert.deepEqual(guest.states.at(-1),initial);
+  await delay(5050);
+  pose(4.2);
+  host.sendJSON({s:"d",to:["guest"],d:{t:"s",p:[4,2,0],h:[4,2,0,4,2,0],s:1,r:0,hp:0,hr:0}});
+  assert.equal((await host.next()).d.t,"s");
+  assert.equal((await guest.next()).d.t,"s");
+  await delay(150);
+  const transfer=host.states.at(-1);
+  assert.equal(transfer.ev,"tag");
+  assert.notDeepEqual(transfer.tagged,initial.tagged);
+  assert.deepEqual(transfer,guest.states.at(-1));
+  assert.equal(transfer.scores.reduce((total,row)=>total+row[1],0),1);
   guest.sendJSON({s:"mod",act:"kick",target:room});
   assert.equal((await guest.next()).s,"modres");
   guest.sendJSON({s:"refresh",token:"renewed"});

@@ -172,7 +172,7 @@ async function moderate(ws, m) {
 const relays = new Map(); // peer id -> socket
 const out = (ws, o) => {
   if (ws.readyState !== 1) return;
-  if (o.s === "d" && ws.bufferedAmount > 256 * 1024) return; // slow connection: skip stale game data
+  if ((o.s === "d" || o.s === "match") && ws.bufferedAmount > 256 * 1024) return; // slow connection: skip stale game data
   ws.send(JSON.stringify(o));
 };
 function unlink(ws, otherId) {
@@ -184,6 +184,7 @@ function closeRelay(id) {
   const ws = relays.get(id);
   if (!ws) return;
   [...ws.links].forEach((o) => unlink(ws, o));
+  matches?.leave(ws);
   relays.delete(id);
   ws.close();
 }
@@ -242,6 +243,10 @@ setInterval(() => {
   }
 }, 5000).unref();
 
+const matches = process.env.SERVER_MATCHES === "1"
+  ? require("./matches").createMatches({ send:out, hostFor, current }) : null;
+if (matches) setInterval(matches.tick,50).unref();
+
 const relayServer = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
 relayServer.on("connection", (ws) => {
   ws.links = new Set();
@@ -272,7 +277,9 @@ relayServer.on("connection", (ws) => {
       relays.set(m.id, ws);
       if (process.env.RELAY_METRICS === "1") require('./monitor.cjs')(ws,verified.get(m.id));
       clearTimeout(authTimer);
-      return out(ws, { s: "ready" });
+      out(ws, { s: "ready", matches:!!matches });
+      if (matches && ws.room && !matches.join(ws)) ws.close();
+      return;
     }
 
     if (!current(ws)) return ws.close();
@@ -281,6 +288,10 @@ relayServer.on("connection", (ws) => {
       ws.refreshing = true;
       try { await recheck(ws.peerId, ws.account, m.token); }
       finally { ws.refreshing = false; }
+      return;
+    }
+    if (matches && m.s === "mode") {
+      if (allowed(ws,"mode",2,now)) matches.mode(ws,m.mode);
       return;
     }
     if (m.s === "mod") {
@@ -292,9 +303,14 @@ relayServer.on("connection", (ws) => {
       if (buf.length > 8192 || !allowed(ws, "data", 90, now)) return;
       const alias = typeof m.d?.id === "string" ? verified.get(m.d.id) : null;
       const peer = alias && alias.uid === ws.account.uid && alias.room === ws.room ? m.d.id : ws.peerId;
+      if (matches && (m.d?.t === "g" || m.d?.t === "full")) return;
       const data = packet(ws, m.d, hostFor(ws), peer, now);
       if (!data) return;
       if (data.t === "s" && (!ws.room || !acceptPose(ws, data.p))) return;
+      if (matches && data.t === "s") {
+        if (!ws.member || !ws.links.size) return;
+        matches.pose(ws,data);
+      }
       new Set(m.to.slice(0, 16)).forEach((to) => {
         const other = ws.links.has(to) && relays.get(to);
         if (other && current(other)) out(other, { s: "d", from: ws.peerId, d: data });
@@ -304,7 +320,13 @@ relayServer.on("connection", (ws) => {
       if (!allowed(ws, "open", 20, now) || !other || !current(other) ||
           !other.room || (ws.room ? ws.room !== other.room : m.to !== other.room) ||
           ws.links.size >= 32 || other.links.size >= 32) return out(ws, { s: "nopeer", id: m.to });
-      ws.account.room = ws.room = other.room;
+      ws.room = other.room;
+      if (matches && !matches.join(ws)) {
+        ws.room = null;
+        out(ws,{s:"opened",from:m.to});
+        return out(ws,{s:"d",from:m.to,d:{t:"full"}});
+      }
+      ws.account.room = ws.room;
       ws.links.add(m.to);
       other.links.add(ws.peerId);
       out(other, { s: "conn", from: ws.peerId });

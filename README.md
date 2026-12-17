@@ -60,3 +60,27 @@ positions until a valid sample arrives.
 
 Run `node --test movement.test.js` for the timing tests. The isolated relay test
 in RELAY_REVIEW.md also checks pose delivery with enforcement enabled.
+
+## Server-controlled match trial
+
+Use matching codex/relay-matches checkouts for the game and relay. Server match
+control is enabled in Compose. Running server.js directly requires
+`SERVER_MATCHES=1` to enable it. Reload both clients after changing the setting.
+A client on the older Render relay continues to use its legacy host logic.
+
+Join the same private room with separate accounts. The leaderboard should say
+SERVER. The starred player can request Infection. With two or three players it
+runs classic tag. Check the five-second head start, the brief tag-back delay
+and both players' tag counts. With four players check infection and the
+six-second restart. Freeze Tag requires at least three. Test thawing, two
+seconds of immunity, and a host departure. Changing mode starts a five-minute
+lock. A different private room has its own state.
+
+The relay runs match logic at 20 Hz. It assigns roles, timestamps pose receipt,
+checks body and hand proximity, pins frozen bodies, and sends state and
+per-round counts over the authenticated relay. Scores are in memory and
+reset on new rounds. There is no persistent win or reward system. Movement
+observation continues to forward positions, but implausible or stale poses
+cannot initiate tags. Positions still originate from devices. This is not a
+server simulation of map collisions. One relay process owns each room.
+Run `sh test-relay.sh` for the isolated match, movement and account tests.

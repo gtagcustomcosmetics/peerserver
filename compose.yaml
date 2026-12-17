@@ -3,6 +3,7 @@ services:
     environment:
       RELAY_METRICS: "1"
       MOVEMENT_MODE: "${MOVEMENT_MODE:-observe}"
+      SERVER_MATCHES: "1"
     build: .
     ports:
       - "127.0.0.1:19000:9000"
