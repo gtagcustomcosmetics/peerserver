@@ -60,6 +60,8 @@ function start() {
     fs.writeFileSync(file+".tmp",JSON.stringify(history),{mode:0o600});
     fs.renameSync(file+".tmp",file);
   });
+  const series="/data/players.json";
+  let points=fs.existsSync(series)?JSON.parse(fs.readFileSync(series)):[];
   let local=null,production=null;
   function poll(name,interval,probe) {
     async function run(){
@@ -88,7 +90,7 @@ function start() {
   });
   if(process.env.RENDER_ALERTS==="1"){
     const {collect}=require("./feed");
-    poll("Render alerts",60000,async()=>{
+    poll("Render alerts",10000,async()=>{
       const snapshot=await collect(fs.readFileSync("/data/render-monitor.pem"));
       const counts={};
       for(const key of Object.keys(limits)){
@@ -98,18 +100,33 @@ function start() {
       }
       state.ingest(snapshot,"Render");
       production={counts,limits,at:Date.now()};
+      const a=snapshot.activity;
+      const count=n=>Number.isSafeInteger(n)&&n>=0;
+      if(a && count(a.players) && count(a.peak) && count(a.measured) &&
+        (a.latency===null||count(a.latency)) && Array.isArray(a.lobbies) &&
+        a.lobbies.every(l=>count(l.players)&&typeof l.private==="boolean")){
+        const {players,latency,measured}=a;
+        const lobbies=a.lobbies.map(l=>({private:l.private,players:l.players}));
+        production.activity={players,latency,measured,lobbies};
+        const previous=JSON.stringify(points.at(-1));
+        points=require("./trend").trend(points,a.peak);
+        if(previous!==JSON.stringify(points.at(-1))){
+          fs.writeFileSync(series+".tmp",JSON.stringify(points),{mode:0o600});
+          fs.renameSync(series+".tmp",series);
+        }
+      }
     });
   }
   const pages={"/":"index.html","/app.js":"app.js","/style.css":"style.css"};
   http.createServer((req,res)=>{
-    if(req.method!=="GET" || !["127.0.0.1:19001","localhost:19001"].includes(req.headers.host)
+    if(req.method!=="GET" || !["127.0.0.1:19001","localhost:19001",process.env.DASHBOARD_HOST || "localhost:19001"].includes(req.headers.host)
       || (req.url==="/status" && req.headers["sec-fetch-site"]==="cross-site"))return res.writeHead(403).end();
     res.setHeader("Cache-Control","no-store");
     res.setHeader("Content-Security-Policy","default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
     res.setHeader("X-Content-Type-Options","nosniff");
     if(req.url==="/status"){
       res.setHeader("Content-Type","application/json");
-      res.end(JSON.stringify({local,production,history:state.history,checks:state.checks}));
+      res.end(JSON.stringify({local,production,points,history:state.history,checks:state.checks}));
     } else if(Object.hasOwn(pages,req.url)){
       res.setHeader("Content-Type",req.url==="/"?"text/html; charset=utf-8":req.url==="/app.js"?"text/javascript":"text/css");
       res.end(fs.readFileSync(__dirname+"/"+pages[req.url]));

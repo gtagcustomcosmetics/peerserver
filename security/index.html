@@ -1,10 +1,18 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Web Tag · Security</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
 <body><main>
 <header><b><span>W</span> WEB TAG</b><small id="stamp">Checking…</small></header>
-<h1>Security monitor</h1><p>Private dashboard on this Mac · Render and Docker activity</p>
+<h1>Players & security</h1><p>Private dashboard · Render and Docker</p>
+<article>
+<h2>Production players</h2><p id="fresh">Connecting to Render…</p>
+<section id="stats"></section>
+<h3>Concurrent players · Last 24 hours</h3>
+<canvas id="plot" role="img" aria-label="Player activity over the last 24 hours"></canvas>
+<div id="axis"></div><p id="coverage"></p>
+<h3>Active lobbies</h3><div id="rooms"></div>
+</article>
 <section id="checks"></section>
 <article><h2>Alert history</h2><p id="summary"></p><div id="history"></div></article>
 <article id="production" hidden><h2>Render activity</h2><p id="feed"></p><div id="remote"></div></article>
 <article><h2>Docker activity</h2><p id="session"></p><div id="counters"></div></article>
-<footer>Counts reset when the relay restarts. Thresholds apply to all players combined over 60 seconds. Repeated alerts are grouped for five minutes. Movement flags alone do not establish cheating.</footer>
+<footer>Security counters reset when the relay restarts. Thresholds apply to all players combined over 60 seconds. Repeated alerts are grouped for five minutes. Movement flags alone do not establish cheating.</footer>
 </main></body></html>

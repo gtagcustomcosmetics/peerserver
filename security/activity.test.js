@@ -19,3 +19,18 @@ test("one maximum per minute, gaps preserved and old samples removed",()=>{
  assert.deepEqual(trend(a,2,86401000),[[60000,1],[86400000,4]]);
  assert.deepEqual(trend(a,6,86402000).at(-1),[86400000,6]);
 });
+test("dashboard shows populated rooms, latency, rolling peak and stale state",()=>{
+ const nodes={};
+ function node(){return {append(...children){this.children=children},replaceChildren(...children){this.children=children},
+   setAttribute(){},getContext(){return {scale(){},fillText(){},fillRect(){}}}}}
+ const context={window:{devicePixelRatio:1},document:{createElement:node,getElementById:id=>nodes[id]??=node()}};
+ const source=require("node:fs").readFileSync(__dirname+"/app.js","utf8").replace("refresh();setInterval(refresh,10000);","");
+ require("node:vm").runInNewContext(source,context);
+ const now=Date.now(),series=[[Math.floor(now/60000)*60000,7]];
+ const feed={at:now,activity:{players:3,latency:46,measured:3,lobbies:[{private:true,players:2},{private:false,players:1}]}};
+ context.renderActivity(feed,series,true);
+ assert.deepEqual(Array.from(nodes.stats.children,c=>c.children[0].textContent),[3,2,"46 ms",7]);
+ assert.equal(nodes.rooms.children[0].children[1].textContent,"2 players");
+ context.renderActivity(feed,series,false);
+ assert.equal(nodes.stats.children[0].children[0].textContent,"—");
+});
