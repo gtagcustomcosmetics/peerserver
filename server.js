@@ -255,6 +255,10 @@ const app = express();
 app.set("trust proxy", true);
 app.use((req, res, next) => { res.set("Access-Control-Allow-Origin", "*"); res.set("Cache-Control", "no-store"); next(); });
 app.get("/", (req, res) => res.send("ok"));
+app.get("/version", (req, res) => {
+  const sha = process.env.RENDER_GIT_COMMIT;
+  res.json({ commit: /^[a-f0-9]{40}$/i.test(sha) ? sha : null });
+});
 
 const httpServer = http.createServer(app);
 let peerSocket = null;
