@@ -53,3 +53,18 @@ test("feed accepts only current, one-use requests signed by the monitor",async t
   assert.equal(state.history[0].key,"monitorStarted");
   assert.equal((await read(auth)).status,403);
 });
+test("production uses only the official origin; Docker allows one exact tunnel",()=>{
+  const {production,desktop,policy}=require("./origins");
+  const env={DOCKER_GAME:"1",TEST_GAME_ORIGIN:"https://trial.trycloudflare.com"};
+  const local=policy(env);
+  for(const site of [env.TEST_GAME_ORIGIN,desktop,"http://localhost:18080"])assert.ok(local.accept(site));
+  assert.equal(local.accept(production),false);
+  assert.equal(local.accept("https://other.trycloudflare.com"),false);
+  assert.throws(()=>policy({...env,TEST_GAME_ORIGIN:"*"}));
+  for(const prod of [policy({}),policy({...env,RENDER:"true"})]){
+    assert.ok(prod.accept(production));
+    for(const site of [null,"null",undefined,desktop,env.TEST_GAME_ORIGIN,production+":8443",
+      production+"/",production+".example.org",production.replace("https:","http:"),production+", "+production])
+      assert.equal(prod.accept(site),false);
+  }
+});

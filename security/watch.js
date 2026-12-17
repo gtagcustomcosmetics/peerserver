@@ -39,7 +39,7 @@ async function read(url) {
 }
 function ping(url) {
   return new Promise((resolve,reject)=>{
-    const ws=new WebSocket(url,{handshakeTimeout:8000});
+    const ws=new WebSocket(url,{handshakeTimeout:8000,origin:require("./origins").production});
     const timer=setTimeout(()=>finish(false),10000);
     let done=false;
     function finish(ok){
@@ -92,7 +92,7 @@ function start() {
       const snapshot=await collect(fs.readFileSync("/data/render-monitor.pem"));
       const counts={};
       for(const key of Object.keys(limits)){
-        const value=snapshot.counts[key];
+        const value=snapshot.counts[key] ?? (key==="originDenied" ? 0 : undefined);
         if(!Number.isSafeInteger(value) || value<0)throw Error("Invalid counter");
         counts[key]=value;
       }

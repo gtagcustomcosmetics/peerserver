@@ -16,7 +16,7 @@ Use a game email and password. The game uses the existing Supabase project and
 changes to accounts and moderation affect that project. OAuth redirects may
 require configuration for the temporary hostname.
 
-Append `?server=render` to compare with the original server.
+Append `?server=render` to open the official production game for comparison.
 Run `docker compose exec game node benchmark.cjs` to measure WebSocket round trips
 from Docker to both relays. These are separate from headset measurements.
 
@@ -133,3 +133,26 @@ The monitor polls once per minute. Three consecutive failed polls generate
 a feed outage alert. A restart clears uncollected server events. The local
 watcher deduplicates collected events in its volume. The chat digest looks
 back 24 hours. These alerts are operational signals, not a durable audit log.
+
+
+## Browser origins
+
+The production game endpoints (PeerJS, identity lookup and gameplay WebSocket)
+accept only `https://webtag.gtagcustomcosmetics.workers.dev`. Health, version
+and signed alert polling remain separate. Browser origin checks supplement
+the existing account and match checks. Non-browser clients control their own
+headers. This policy does not prevent downloading the game.
+
+Docker uses `http://127.0.0.1:18080` and `http://localhost:18080` only, plus
+one optional HTTPS Quick Tunnel address. When the Quick Tunnel URL changes,
+set TEST_GAME_ORIGIN in the Compose directory's .env file to the exact new
+origin (no trailing slash). Recreate the relay and reload the gateway:
+
+```sh
+docker compose up -d --no-deps relay
+docker compose --profile public exec gateway nginx -s reload
+```
+
+The gateway fills in the tunnel origin for same-origin browser GET and HEAD
+reads when the browser omits it. WebSocket handshakes always require Origin.
+The dashboard groups rejected origins across the relay; it never logs the URL.

@@ -3,6 +3,8 @@ services:
     environment:
       RELAY_METRICS: "1"
       MOVEMENT_MODE: "${MOVEMENT_MODE:-observe}"
+      DOCKER_GAME: "1"
+      TEST_GAME_ORIGIN: "${TEST_GAME_ORIGIN:-}"
       SERVER_MATCHES: "1"
       LOCAL_SECURITY_FEED: "1"
     build: .

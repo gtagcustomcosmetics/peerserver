@@ -46,8 +46,29 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
   const version=await (await fetch("http://127.0.0.1:18999/version")).json();
   assert.equal(version.serverMatches,true);
   assert.equal(version.movementMode,"enforce");
+  const origin=require("./security/origins").production;
+  const api="http://127.0.0.1:18999";
+  for(const path of ["/peerjs/peerjs/id","/who/test"]){
+    for(const headers of [{},{origin:"null"},{origin:"https://other.example"}]){
+      const denied=await fetch(api+path,{headers});
+      assert.equal(denied.status,403);
+      assert.equal(denied.headers.has("access-control-allow-origin"),false);
+    }
+    const preflight=await fetch(api+path,{method:"OPTIONS",headers:{origin}});
+    assert.equal(preflight.status,204);
+    assert.equal(preflight.headers.get("access-control-allow-origin"),origin);
+  }
+  const idResponse=await fetch(api+"/peerjs/peerjs/id",{headers:{origin}});
+  assert.equal(idResponse.status,200);
+  assert.equal(idResponse.headers.get("access-control-allow-origin"),origin);
+  for(const path of ["/relay","/peerjs/peerjs"]){
+    for(const options of [{},{origin:"https://other.example"},{origin:"null"}]){
+      const ws=new WS("ws://127.0.0.1:18999"+path,options);
+      await assert.rejects(once(ws,"open"),/403/);
+    }
+  }
   const connect = async path=>{
-    const socket=new WS("ws://127.0.0.1:18999"+path);
+    const socket=new WS("ws://127.0.0.1:18999"+path,{origin});
     sockets.push(socket);
     socket.queue=[];
     socket.states=[];
@@ -77,7 +98,7 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
   for(const token of ["invalid","blocked","offline"]){
     const rejected=await peer(token,token);
     await once(rejected,"close",{signal:AbortSignal.timeout(3000)});
-    const status=await fetch("http://127.0.0.1:18999/who/"+token);
+    const status=await fetch("http://127.0.0.1:18999/who/"+token,{headers:{origin}});
     if(token==="blocked")assert.deepEqual(await status.json(),{banned:true});
     else assert.equal(status.status,404);
   }

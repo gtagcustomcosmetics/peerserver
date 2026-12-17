@@ -360,6 +360,7 @@ setInterval(() => {
   });
 }, 10000).unref();
 
+const origins = require("./security/origins").policy();
 const app = express();
 app.set("trust proxy", true);
 // Bind only on the designated Render service, outside game CORS routes.
@@ -368,12 +369,16 @@ if (process.env.RENDER_EXTERNAL_HOSTNAME === alertFeed.host) {
   alertFeed.install(app,security);
   record("monitorStarted");
 }
-app.use((req, res, next) => { res.set("Access-Control-Allow-Origin", "*"); res.set("Cache-Control", "no-store"); next(); });
+app.use((req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
 app.get("/", (req, res) => res.send("ok"));
 app.get("/version", (req, res) => {
   const sha = process.env.RENDER_GIT_COMMIT;
   res.json({ commit: /^[a-f0-9]{40}$/i.test(sha) ? sha : null, serverMatches: !!matches, movementMode });
 });
+
+// Apply one policy before PeerJS and the identity lookup. Health and
+// signed monitor routes above do not expose player information.
+app.use(origins.http(record));
 
 // Internal Compose interface only. Never route through the public gateway.
 if (process.env.LOCAL_SECURITY_FEED === "1") {
@@ -391,7 +396,7 @@ const peerServer = ExpressPeerServer(httpServer, {
   path: "/",
   proxied: true,
   allow_discovery: false,
-  corsOptions: { origin: true },
+  corsOptions: { origin: false },
   // PeerJS would otherwise reject every other WebSocket path, so upgrades are routed by hand below.
   createWebSocketServer: (options) => {
     const wss = new WebSocketServer({ noServer: true });
@@ -462,6 +467,11 @@ httpServer.on("upgrade", (req, socket, head) => {
   const path = req.url.split("?")[0];
   const wss = path === "/relay" ? relayServer : peerSocket && path === peerSocket.path ? peerSocket.wss : null;
   if (!wss) return socket.destroy();
+  if (!origins.accept(req.headers.origin)) {
+    record("originDenied");
+    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    return;
+  }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 });
 
