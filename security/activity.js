@@ -28,9 +28,17 @@ function activity(relays,current) {
   const samples=[...users.values()].filter(ws=>now-ws.measured<25000);
   return {
     players:users.size,
+    roster:[...users.values()].map(ws=>({
+      username:displayName(ws.account.name),
+      latency:now-ws.measured<25000?Math.round(ws.rtt):null
+    })),
     lobbies:[...rooms].map(([room,ids])=>({private:room.includes("-room-"),players:ids.size})),
     latency:samples.length?Math.round(samples.reduce((n,s)=>n+s.rtt,0)/samples.length):null,
     measured:samples.length
   };
 }
-module.exports={activity,ping,pong};
+function displayName(value){
+  if(typeof value!=="string" || value.includes("@"))return "Unnamed player";
+  return value.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,"").trim().slice(0,32)||"Unnamed player";
+}
+module.exports={activity,ping,pong,displayName};

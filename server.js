@@ -66,7 +66,8 @@ async function readProfile(uid, token) {
   const base = SB_URL + "/rest/v1/profiles?id=eq." + encodeURIComponent(uid) + "&select=";
   try {
     const fields = "role,roles,stick,badge";
-    let r = await request(base + fields + (process.env.RELAY_METRICS === "1" ? ",username" : ""), { headers: sbHeaders(token) });
+    let r = await request(base + fields + ",username", { headers: sbHeaders(token) });
+    if (r.status === 400) r = await request(base + fields, { headers: sbHeaders(token) });
     if (r.status === 400) r = await request(base + "role,roles", { headers: sbHeaders(token) }); // stick/badge columns not created yet
     if (!r.ok) return null;
     const rows = await r.json();
@@ -242,7 +243,7 @@ async function recheck(id, v, token) {
   if (!row) { record("accountCheckFailed"); return kick(v.client, "login required"); }
   const equip = equipOf(row);
   if (equip.banned) return removeAccount(uid, "banned", 0);
-  Object.assign(v, { token, equip, at: Date.now(), checked: Date.now() });
+  Object.assign(v, { token, equip, name:row.username, at: Date.now(), checked: Date.now() });
 }
 setInterval(() => {
   for (const [id, v] of verified) {

@@ -8,3 +8,4 @@ h3{font-size:16px;margin:22px 0 8px}
 #coverage{font-size:13px;margin-top:10px}
 #rooms{max-height:245px;overflow:auto;color:#bed0db}
 @media(max-width:600px){#axis small{font-size:10px}#stats strong{font-size:22px}article{padding:14px}}
+#roster{max-height:300px;overflow:auto}#roster bdi{overflow-wrap:anywhere}#roster strong{white-space:nowrap}

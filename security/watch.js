@@ -54,7 +54,17 @@ function ping(url) {
   });
 }
 
+// Tailscale Serve supplies the login and replaces client-provided identity headers.
+// Docker publishes this listener on loopback only.
+function canView(headers,env=process.env){
+  if(headers["x-webtag-roster"]!=="1")return false;
+  if(["localhost:19001","127.0.0.1:19001"].includes(headers.host))return true;
+  const login=headers["tailscale-user-login"];
+  return headers.host===env.DASHBOARD_HOST && !!login &&
+    (env.ROSTER_VIEWERS||"").split(",").includes(login);
+}
 function start() {
+  let roster=null;
   const file="/data/alerts.json";
   const state=tracker(fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):[],history=>{
     fs.writeFileSync(file+".tmp",JSON.stringify(history),{mode:0o600});
@@ -99,6 +109,7 @@ function start() {
         counts[key]=value;
       }
       state.ingest(snapshot,"Render");
+      roster=null;
       production={counts,limits,at:Date.now()};
       const a=snapshot.activity;
       const count=n=>Number.isSafeInteger(n)&&n>=0;
@@ -107,6 +118,10 @@ function start() {
         a.lobbies.every(l=>count(l.players)&&typeof l.private==="boolean")){
         const {players,latency,measured}=a;
         const lobbies=a.lobbies.map(l=>({private:l.private,players:l.players}));
+        if(Array.isArray(a.roster) && a.roster.length===players){
+          roster=a.roster.map(r=>({username:require("./activity").displayName(r?.username),
+            latency:count(r?.latency)?r.latency:null}));
+        }
         production.activity={players,latency,measured,lobbies};
         const previous=JSON.stringify(points.at(-1));
         points=require("./trend").trend(points,a.peak);
@@ -126,7 +141,10 @@ function start() {
     res.setHeader("X-Content-Type-Options","nosniff");
     if(req.url==="/status"){
       res.setHeader("Content-Type","application/json");
-      res.end(JSON.stringify({local,production,points,history:state.history,checks:state.checks}));
+      const visible=canView(req.headers) && state.checks["Render alerts"]?.state==="online"
+        && Date.now()-production?.at<35000;
+      res.end(JSON.stringify({local,production,points,history:state.history,checks:state.checks,
+        roster:visible?roster:undefined}));
     } else if(Object.hasOwn(pages,req.url)){
       res.setHeader("Content-Type",req.url==="/"?"text/html; charset=utf-8":req.url==="/app.js"?"text/javascript":"text/css");
       res.end(fs.readFileSync(__dirname+"/"+pages[req.url]));
@@ -134,4 +152,4 @@ function start() {
   }).listen(9101);
 }
 if(require.main===module)start();
-module.exports={tracker};
+module.exports={tracker,canView};

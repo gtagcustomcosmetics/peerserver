@@ -68,3 +68,13 @@ test("production uses only the official origin; Docker allows one exact tunnel",
       assert.equal(prod.accept(site),false);
   }
 });
+test("roster requires explicit opt-in and trusted viewer",()=>{
+ const {canView}=require("./watch");
+ const env={DASHBOARD_HOST:"dashboard:8452",ROSTER_VIEWERS:"one,two"};
+ const h={host:env.DASHBOARD_HOST,"x-webtag-roster":"1"};
+ for(const login of ["one","two","other","",undefined]){
+   assert.equal(canView({...h,"tailscale-user-login":login},env),["one","two"].includes(login));
+ }
+ assert.equal(canView({host:"127.0.0.1:19001"},env),false);
+ assert.equal(canView({...h,host:"127.0.0.1:19001"},env),true);
+});
