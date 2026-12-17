@@ -52,7 +52,8 @@ async function getProfile(uid, token) {
 async function readProfile(uid, token) {
   const base = SB_URL + "/rest/v1/profiles?id=eq." + encodeURIComponent(uid) + "&select=";
   try {
-    let r = await fetch(base + "role,roles,stick,badge", { headers: sbHeaders(token) });
+    const fields = "role,roles,stick,badge";
+    let r = await fetch(base + fields + (process.env.RELAY_METRICS === "1" ? ",username" : ""), { headers: sbHeaders(token) });
     if (!r.ok) r = await fetch(base + "role,roles", { headers: sbHeaders(token) }); // stick/badge columns not created yet
     if (!r.ok) return null;
     const rows = await r.json();
@@ -209,6 +210,7 @@ relayServer.on("connection", (ws) => {
       closeRelay(m.id); // a reconnect replaces the old socket
       ws.peerId = m.id;
       relays.set(m.id, ws);
+      if (process.env.RELAY_METRICS === "1") require('./monitor.cjs')(ws,verified.get(m.id));
       clearTimeout(authTimer);
       return out(ws, { s: "ready" });
     }
@@ -285,7 +287,7 @@ peerServer.on("connection", async (client) => {
   if (Date.now() < (kickedUntil.get(uid) || 0)) return kick(client, "kicked");
 
   client.uid = uid;
-  verified.set(id, { client, uid, token, equip, at: Date.now() });
+  verified.set(id, { client, uid, token, equip, name:row.username, at: Date.now() });
 
   // One connection per account: the newest one wins, the older one is dropped.
   // Lobby peers (ids that carry the lobby name) are exempt: when the host leaves, another player's
