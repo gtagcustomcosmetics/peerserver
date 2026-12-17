@@ -26,3 +26,37 @@ profile names and WebSocket round trips in milliseconds every three seconds.
 These logs are local to Docker. Treat player names as private.
 Stop the public tunnel and remove test containers with
 `docker compose --profile public down`. A new tunnel gets a new address.
+
+## Movement detection
+
+The relay checks body positions on the server. The default mode, `observe`,
+logs unusual movements and forwards validly shaped poses. To enable filtering
+in a Docker test environment after reviewing headset logs, run
+`MOVEMENT_MODE=enforce docker compose up -d --build relay`. Recreate the relay
+with `MOVEMENT_MODE=observe` to switch back. Recreating the relay interrupts
+sessions. With the public profile, reload the gateway if the relay IP changes.
+For Render use the same environment variable. Neither mode bans or kicks players.
+
+Inspect `docker compose logs -t relay | grep MOVEMENT`. A temporary track number
+groups a player's events within one room. Each reason is logged at most once
+per five seconds per track. No coordinates or credentials are recorded.
+Compare normal two-player sessions on PC and Quest, including fast climbing,
+falls, VR entry and exit, and high latency, before enforcing. With no other
+player present the game normally sends no poses.
+
+- **bounds** checks the current rolling plain with headset offsets and fall margins.
+- **teleport** checks movement between accepted samples using server elapsed time.
+- **speed** checks repeated excess movement, carrying forward unused distance
+  up to five world units. Horizontal and upward travel share 18 units/second.
+  Downward movement allows 65 units/second. These are initial tuning values.
+- A jump to the small spawn area is allowed once per five seconds for resets.
+  A new track or a silence of 15 seconds starts a new in-bounds baseline.
+  Rejected poses do not move the accepted position in enforce mode.
+
+These tests cannot establish intent. Tracking is in memory and covers reported
+body positions only. It does not prove collisions, hand reach or match outcomes.
+Filtering does not move the local avatar back. Players can briefly see different
+positions until a valid sample arrives.
+
+Run `node --test movement.test.js` for the timing tests. The isolated relay test
+in RELAY_REVIEW.md also checks pose delivery with enforcement enabled.

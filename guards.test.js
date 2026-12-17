@@ -38,7 +38,7 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
   }).listen(0,"127.0.0.1");
   await once(auth,"listening");
   const child = spawn(process.execPath,["server.js"],{env:{...process.env,
-    PORT:"18999", LOBBY_PREFIX:"web_tag-server1", SUPABASE_KEY:"test",
+    MOVEMENT_MODE:"enforce", PORT:"18999", LOBBY_PREFIX:"web_tag-server1", SUPABASE_KEY:"test",
     SUPABASE_URL:"http://127.0.0.1:"+auth.address().port},stdio:["ignore","pipe","inherit"]});
   const sockets=[];
   t.after(()=>{for(const s of sockets)s.terminate();child.kill();auth.close();auth.closeAllConnections()});
@@ -85,6 +85,13 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
   guest.sendJSON({s:"d",to:[room],d:{t:"hi",name:"Test",id:room,stick:2,badge:1}});
   const hi=(await host.next()).d;
   assert.equal(hi.id,"guest");assert.equal(hi.stick,0);assert.equal(hi.badge,0);
+  // Only accepted body poses should reach the host, in order.
+  const pose = x => guest.sendJSON({s:"d",to:[room],d:{
+    t:"s",p:[x,2,0],h:[x,2,0,x,2,0],s:1,r:0,hp:0,hr:0
+  }});
+  pose(4); pose(60); pose(4.1);
+  assert.equal((await host.next()).d.p[0],4);
+  assert.equal((await host.next()).d.p[0],4.1);
   host.sendJSON({s:"d",to:["guest"],d:{t:"c"}});
   assert.equal((await guest.next()).d.badge,1);
   guest.sendJSON({s:"mod",act:"kick",target:room});

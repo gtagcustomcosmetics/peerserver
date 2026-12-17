@@ -2,6 +2,6 @@ FROM node:22-alpine
 WORKDIR /app
 COPY package.json ./
 RUN npm install --omit=dev --no-audit --no-fund
-COPY server.js policy.js monitor.cjs benchmark.cjs game.cjs ./
+COPY server.js policy.js movement.js monitor.cjs benchmark.cjs game.cjs ./
 USER node
 CMD ["node","server.js"]

@@ -1,3 +1,5 @@
+const { movementGuard } = require("./movement");
+const acceptPose = movementGuard({ mode: process.env.MOVEMENT_MODE });
 const { packet, allowed } = require("./policy");
 const request = (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(5000) });
 const express = require("express");
@@ -292,6 +294,7 @@ relayServer.on("connection", (ws) => {
       const peer = alias && alias.uid === ws.account.uid && alias.room === ws.room ? m.d.id : ws.peerId;
       const data = packet(ws, m.d, hostFor(ws), peer, now);
       if (!data) return;
+      if (data.t === "s" && (!ws.room || !acceptPose(ws, data.p))) return;
       new Set(m.to.slice(0, 16)).forEach((to) => {
         const other = ws.links.has(to) && relays.get(to);
         if (other && current(other)) out(other, { s: "d", from: ws.peerId, d: data });

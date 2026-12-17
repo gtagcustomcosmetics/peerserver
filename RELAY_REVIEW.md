@@ -13,7 +13,7 @@ Scope covers the official relay. A copied client can still render a local game o
 
 - Supabase policies and grants were unavailable for review. Before rollout verify that users cannot change their own role grants, that the bans query actually returns their own ban, and that only authorized accounts can write bans. A successful empty query cannot distinguish no ban from a hidden row.
 - An account service outage can interrupt gameplay. Check availability and request volume in staging. Each connected broker performs recurring account, profile and ban reads. Access-token revocation depends on Supabase. A client sign-out is not a guarantee of immediate token invalidation.
-- Lobby owners still simulate matches. Pose checks reject malformed data, not plausible cheating. The server does not simulate collisions, score, movement speed or tag outcomes. Names remain display labels. The client still manages the ten-player roster.
+- Lobby owners still simulate matches. Movement checks now flag abnormal travel and optionally filter it (see README). The server does not simulate collisions, score or tag outcomes. Names remain display labels. The client still manages the ten-player roster.
 - Voice signaling, database configuration, proxy logging and distributed traffic controls remain separate review areas. Avoid logging PeerJS query strings. Kick timers and connection limits are local to one process.
 - Deploy the companion game refresh handler together with the server. Before production, exercise two headsets through public and private joins, host migration, token renewal and a normal match. Verify account lookups with a staging database. The isolated tests do not exercise live credentials, browser rendering or VR hardware.
 
