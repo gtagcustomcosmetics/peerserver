@@ -112,9 +112,18 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
   guest.sendJSON({s:"open",to:room+"-pub-2"});
   assert.equal((await guest.next()).s,"nopeer");
   guest.sendJSON({s:"d",to:[room],d:{t:"host"}});
-  guest.sendJSON({s:"d",to:[room],d:{t:"hi",name:"Test",id:room,stick:2,badge:1}});
+  guest.sendJSON({s:"d",to:[room],d:{t:"hi",name:"Test",id:room,stick:2,badge:1,spaz:1}});
   const hi=(await host.next()).d;
-  assert.equal(hi.id,"guest");assert.equal(hi.stick,0);assert.equal(hi.badge,0);
+  assert.equal(hi.spaz,0);assert.equal(hi.id,"guest");assert.equal(hi.stick,0);assert.equal(hi.badge,0);
+  const sendOwner=d=>host.sendJSON({s:"d",to:["guest"],d});
+  sendOwner({t:"hi",name:"Test",spaz:1});
+  assert.equal((await guest.next()).d.spaz,1);
+  for(const flag of [1,0]){
+    sendOwner({t:"c",spaz:flag});
+    assert.equal((await guest.next()).d.spaz,flag);
+    sendOwner({t:"s",p:[4,2,0],h:[4,2,0,4,2,0],s:1,r:0,hp:0,hr:0,sp:flag});
+    assert.equal((await guest.next()).d.sp,flag);
+  }
   // Only accepted body poses should reach the host, in order.
   const pose = x => guest.sendJSON({s:"d",to:[room],d:{
     t:"s",p:[x,2,0],h:[x,2,0,x,2,0],s:1,r:0,hp:0,hr:0
@@ -165,4 +174,14 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
   t.after(()=>clearInterval(heartbeat));
   await gone;
   assert.ok(other.relay.queue.some(m=>m.s==="kicked" && m.msg==="banned"));
+});
+
+test("30 Hz pose stream tolerates jitter but not sustained excess",()=>{
+ const ws={rates:{},account:{uid:"test",equip:{}}};
+ const pose={t:"s",p:[0,1,2],h:[0,0,0,0,0,0],s:1,r:0,hr:0,hp:0};
+ const send=t=>packet(ws,pose,false,"test",t);
+ for(let i=0;i<300;i++)assert.ok(send(Math.round(i*1000/30)+[0,14,3,10][i%4]));
+ assert.ok(Array.from({length:30},()=>send(10000)).filter(Boolean).length<=6);
+ assert.equal(send(10001),null);
+ assert.ok(send(10035));
 });

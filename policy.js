@@ -12,17 +12,34 @@ function allowed(ws, key, limit, now) {
   return ++bucket.count <= limit;
 }
 
+// 30 poses/s with enough credit for six bunched packets (~200 ms).
+function poseAllowed(ws, now) {
+  const state = ws.rates.pose ??= { at:now, credit:6000 };
+  state.credit = Math.min(6000, state.credit + 30*Math.max(0,now-state.at));
+  state.at = Math.max(state.at, now);
+  if (state.credit < 1000) return false;
+  state.credit -= 1000;
+  return true;
+}
+
+// Only a server-verified owner can activate SCAR. A zero clears stale playback.
+function scar(equip,value) {
+  return !equip.banned && equip.roles?.includes("owner") && (value===1 || value===true) ? 1 : 0;
+}
+
 function packet(ws, d, host, alias, now) {
   if (!d || typeof d.t !== "string" || (control.has(d.t) && !host)) return null;
   const { uid, equip } = ws.account;
   switch (d.t) {
     case "s":
-      if (!allowed(ws, "pose", 30, now) || !vector(d.p,3) || !vector(d.h,6) ||
+      if (!poseAllowed(ws, now) || !vector(d.p,3) || !vector(d.h,6) ||
           !vector([d.r,d.hp,d.hr],3) || d.s !== 1) return null;
-      return { t:"s", p:d.p, h:d.h, r:d.r, hp:d.hp, hr:d.hr, s:1 };
+      return { t:"s", p:d.p, h:d.h, r:d.r, hp:d.hp, hr:d.hr, s:1,
+        ...(d.sp===undefined ? {} : {sp:scar(equip,d.sp)}) };
     case "hi":
     case "c": {
       const result = { t:d.t, stick:equip.stick, badge:equip.badge };
+      if(d.spaz!==undefined) result.spaz=scar(equip,d.spaz);
       for (const key of ["hat","col","fur","shirt","cmic","cane"]) {
         result[key] = Number.isSafeInteger(d[key]) ? d[key] : 0;
       }
