@@ -37,9 +37,13 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
     reply([{role:accounts[id],stick:2,badge:1}]);
   }).listen(0,"127.0.0.1");
   await once(auth,"listening");
-  const child = spawn(process.execPath,["server.js"],{env:{...process.env,
+  const child = spawn(process.execPath,["-e",`
+    const wall=Date.now;
+    process.once("message",offset=>{Date.now=()=>wall()+offset;process.send("shifted")});
+    require("./server.js");
+  `],{env:{...process.env,
     MOVEMENT_MODE:"enforce", PORT:"18999", LOBBY_PREFIX:"web_tag-server1", SUPABASE_KEY:"test",
-    SUPABASE_URL:"http://127.0.0.1:"+auth.address().port},stdio:["ignore","pipe","inherit"]});
+    SUPABASE_URL:"http://127.0.0.1:"+auth.address().port},stdio:["ignore","pipe","inherit","ipc"]});
   const sockets=[];
   t.after(()=>{for(const s of sockets)s.terminate();child.kill();auth.close();auth.closeAllConnections()});
   await once(child.stdout,"data");
@@ -134,6 +138,15 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
   assert.equal((await host.next()).d.p[0],4.1);
   host.sendJSON({s:"d",to:["guest"],d:{t:"c"}});
   assert.equal((await guest.next()).d.badge,1);
+  // Simulate a VM clock correction after the pose limiter is already active.
+  const shifted=once(child,"message",{signal:AbortSignal.timeout(2000)});
+  child.send(-19000);
+  await shifted;
+  for(let i=0;i<12;i++){
+    await delay(36);
+    pose(4.1);
+    assert.equal((await host.next()).d.p[0],4.1);
+  }
   // Guest requests and legacy peer-authored state must have no effect.
   guest.sendJSON({s:"mode",mode:"tag"});
   host.sendJSON({s:"d",to:["guest"],d:{t:"g",mode:"tag",phase:"over",

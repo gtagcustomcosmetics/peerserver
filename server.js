@@ -1,3 +1,6 @@
+// Wall time can jump when a VM synchronizes with its host. Use a monotonic
+// clock for local intervals, including packet budgets and session freshness.
+const elapsedMs = () => Math.floor(performance.now());
 const { movementGuard } = require("./movement");
 const movementMode = process.env.MOVEMENT_MODE ?? "observe";
 const security = require("./security/events").events();
@@ -148,7 +151,7 @@ async function moderate(ws, m) {
 
   if (m.act === "report") {
     if (!REASONS.includes(m.reason) || (m.reason === "other" && !mod)) return;
-    const now = Date.now(), recent = (reportTimes.get(me.uid) || []).filter((t) => now - t < 10 * 60 * 1000);
+    const now = elapsedMs(), recent = (reportTimes.get(me.uid) || []).filter((t) => now - t < 10 * 60 * 1000);
     if (recent.length >= (mod ? 20 : 5)) return say("Too many reports, try again later");
     reportTimes.set(me.uid, [...recent, now]);
     const ok = await insert("reports", {
@@ -175,7 +178,7 @@ async function moderate(ws, m) {
     return say("Kicked");
   }
   const saved = await insert("bans", { user_id: them.uid, banned_by: me.uid, name: text(m.targetName, 20) }, me.token);
-  if (!saved) kickedUntil.set(them.uid, Date.now() + KICK_MS);
+  if (!saved) kickedUntil.set(them.uid, elapsedMs() + KICK_MS);
   removeAccount(them.uid, "You were banned", saved ? 0 : KICK_MS);
   record(saved ? "playerBanned" : "moderationFailed");
   say(saved ? "Banned" : "Kicked, but the ban was NOT saved");
@@ -231,7 +234,7 @@ async function relayAuth(id, token) {
 
 function active(v) {
   return v && v.client.getSocket()?.readyState === 1 && !v.equip.banned &&
-    Date.now() >= (kickedUntil.get(v.uid) || 0) && Date.now() - v.checked < 60000;
+    elapsedMs() >= (kickedUntil.get(v.uid) || 0) && elapsedMs() - v.checked < 60000;
 }
 function current(ws) {
   return relays.get(ws.peerId) === ws && verified.get(ws.peerId) === ws.account && active(ws.account);
@@ -250,12 +253,12 @@ async function recheck(id, v, token) {
   if (!row) { record("accountCheckFailed"); return kick(v.client, "login required"); }
   const equip = equipOf(row);
   if (equip.banned) return removeAccount(uid, "banned", 0);
-  Object.assign(v, { token, equip, name:row.username, at: Date.now(), checked: Date.now() });
+  Object.assign(v, { token, equip, name:row.username, at: elapsedMs(), checked: elapsedMs() });
 }
 setInterval(() => {
   for (const [id, v] of verified) {
     if (!active(v)) kick(v.client, "login required");
-    else if (!v.checking && Date.now() - v.checked >= 30000) {
+    else if (!v.checking && elapsedMs() - v.checked >= 30000) {
       v.checking = true;
       recheck(id, v, v.token).finally(() => { v.checking = false; });
     }
@@ -272,12 +275,12 @@ relayServer.on("connection", (ws) => {
   ws.rates = Object.create(null);
   ws.peerId = null;
   ws.alive = true;
-  let busy = false, count = 0, windowStart = Date.now();
+  let busy = false, count = 0, windowStart = elapsedMs();
   const authTimer = setTimeout(() => { if (!ws.peerId) ws.close(); }, 15000);
   ws.on("pong", () => { ws.alive = true; });
   ws.on("error", () => {});
   ws.on("message", async (buf) => {
-    const now = Date.now();
+    const now = elapsedMs();
     if (now - windowStart > 1000) { windowStart = now; count = 0; }
     if (++count > 300) { if(count===301) record("floodDisconnect"); return ws.close(1008); } // flood protection
     let m;
@@ -339,7 +342,7 @@ relayServer.on("connection", (ws) => {
       function forward(deferred=false){
         if(!current(ws)||ws.readyState!==1)return;
         let reason="Invalid game state";
-        const data=packet(ws,m.d,hostFor(ws),peer,Date.now(),why=>{reason=why;return null});
+        const data=packet(ws,m.d,hostFor(ws),peer,elapsedMs(),why=>{reason=why;return null});
         if(!data){
           perf.count(reason);
           if(reason==="Pose budget"){
@@ -470,14 +473,14 @@ async function verifyClient(client) {
   const equip = equipOf(row);
   if (equip.banned) { record("bannedJoin"); markBanned(id); return kick(client, "banned"); }
 
-  const remaining = (kickedUntil.get(uid) || 0) - Date.now();
+  const remaining = (kickedUntil.get(uid) || 0) - elapsedMs();
   if (remaining > 0) return kick(client, "kicked:" + remaining);
   kickedUntil.delete(uid);
 
   if (client.getSocket()?.readyState !== 1) return;
   bannedPeers.delete(id);
   client.uid = uid;
-  verified.set(id, { client, uid, token, equip, authMs:Math.round(performance.now()-authStart), name:row.username, room:isLobbyPeer(id) ? id : null, checked:Date.now(), at: Date.now() });
+  verified.set(id, { client, uid, token, equip, authMs:Math.round(performance.now()-authStart), name:row.username, room:isLobbyPeer(id) ? id : null, checked:elapsedMs(), at: elapsedMs() });
 
   // One connection per account: the newest one wins, the older one is dropped.
   // Lobby peers (ids that carry the lobby name) are exempt: when the host leaves, another player's
@@ -502,12 +505,12 @@ app.get("/who/:id", async (req, res) => {
   if (bannedPeers.has(id)) return res.json({ banned: true });
   const v = verified.get(id);
   if (!active(v)) return res.status(404).json({});
-  if (Date.now() - v.at > 10000) { // re-read at most every 10s, so role / stick / badge / ban changes show up quickly
+  if (elapsedMs() - v.at > 10000) { // re-read at most every 10s, so role / stick / badge / ban changes show up quickly
     v.pendingProfile ??= getProfile(v.uid, v.token).finally(() => { v.pendingProfile = null; });
     const row = await v.pendingProfile;
     if (!row || verified.get(id) !== v) return res.status(503).json({});
     v.equip = equipOf(row);
-    v.at = Date.now();
+    v.at = elapsedMs();
     if (v.equip.banned) {
       removeAccount(v.uid, "banned", 0);
       return res.json({ banned: true });
