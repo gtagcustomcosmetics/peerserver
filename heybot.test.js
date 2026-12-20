@@ -20,3 +20,12 @@ test('only the paired bot in BOT1 can receive or answer a voice request',()=>{
   p.room='other';handle(b,reply);handle(p,packet);
   assert.equal(sent.length,0);
 });
+test('verified flags use authenticated IDs, not player fields or aliases',()=>{
+ const {verifiedChat}=require('./heybot');
+ const digest=id=>crypto.createHash('sha256').update(id).digest('hex');
+ const send=(from,to)=>verifiedChat({t:'chat',m:'hi',verifiedOwner:true,verifiedBot:true,uid:'owner',name:'Loke'},from,to,digest('owner'),digest('bot'));
+ assert.deepEqual(send('copy','bot'),{t:'chat',m:'hi'});
+ assert.deepEqual(send('owner','player'),{t:'chat',m:'hi'});
+ assert.deepEqual(send('owner','bot'),{t:'chat',m:'hi',verifiedOwner:true});
+ assert.deepEqual(send('bot','player'),{t:'chat',m:'hi',verifiedBot:true});
+});

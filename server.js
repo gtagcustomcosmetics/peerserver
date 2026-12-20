@@ -269,6 +269,7 @@ const matches = (process.env.SERVER_MATCHES ?? "1") === "1"
   ? require("./matches").createMatches({ send:out, hostFor, current, blocked:require("./contact-map") }) : null;
 if (matches) setInterval(matches.tick,50).unref();
 
+const {verifiedChat}=require("./heybot");
 const heyBot=require("./heybot")(relays,current,out,LOBBY_PREFIX+"-r-room-BOT1");
 const relayServer = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
 relayServer.on("connection", (ws) => {
@@ -361,7 +362,8 @@ relayServer.on("connection", (ws) => {
         }
         new Set(m.to.slice(0, 16)).forEach((to) => {
           const other = ws.links.has(to) && relays.get(to);
-          if (other && current(other)) out(other, { s: "d", from: ws.peerId, d: data });
+          if (other && current(other)) out(other, { s: "d", from: ws.peerId,
+            d: data.t==="chat" ? verifiedChat(data,ws.account.uid,other.account.uid) : data });
         });
       }
       forward();

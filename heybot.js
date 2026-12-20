@@ -41,3 +41,13 @@ module.exports=function voiceRelay(relays,current,out,room,expected=botHash){
     out(bot,{s:'heyListen',key,audio});
   };
 };
+
+// Only attach authentication flags on the server. Never relay client claims.
+const ownerHash='dac9274ebea8a55ee2bf56efba2e43c4cef26c42205cfffb7fd21d81f9f0c773';
+module.exports.verifiedChat=function(data,source,dest,owner=ownerHash,bot=botHash){
+  const clean={t:"chat",m:data.m};
+  const hash=uid=>createHash('sha256').update(uid).digest('hex');
+  if(hash(source)===bot)clean.verifiedBot=true;
+  else if(hash(dest)===bot&&hash(source)===owner)clean.verifiedOwner=true;
+  return clean;
+};
