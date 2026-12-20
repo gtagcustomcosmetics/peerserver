@@ -156,3 +156,7 @@ docker compose --profile public exec gateway nginx -s reload
 The gateway fills in the tunnel origin for same-origin browser GET and HEAD
 reads when the browser omits it. WebSocket handshakes always require Origin.
 The dashboard groups rejected origins across the relay; it never logs the URL.
+
+## Contact checks
+
+Docker builds and Render installs prepare the static collision map from the pinned public game asset. The generated map stays out of Git. For local builds run `node prepare-map.js ../IDRKtesting/Empty_Rolling_Plain.glb`. The fixture buffer holds the scoreboard and interior collision shapes appended after the map triangles. When the map or fixtures change, regenerate them from the matching game build, compare the full map hash and update both pins. Verify `contactMap` is true at `/version` after deployment.

@@ -2,7 +2,7 @@
   "name": "peerserver",
   "version": "2.0.0",
   "main": "server.js",
-  "scripts": { "start": "node server.js" },
+  "scripts": { "start": "node server.js", "postinstall": "node prepare-map.js" },
   "engines": { "node": ">=18" },
   "dependencies": {
     "express": "^5.1.0",

@@ -4,15 +4,19 @@ const { movementGuard } = require("./movement");
 
 const distance = (p,q) => Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2]);
 const fresh = (p,now) => p.pose && now-p.pose.at <= 500;
-function touching(a,b,now) {
+function touching(a,b,now,blocked) {
   if (!fresh(a,now) || (!b.frozen && !fresh(b,now))) return false;
   const target = b.frozen || b.pose.p;
-  if (distance(a.pose.p,target) < 1.3) return true;
-  return a.pose.hands.some(hand => distance(hand,a.pose.p) <= 2.5 && distance(hand,target) < 0.65);
+  const center=([x,y,z])=>[x,y+.4,z];
+  const from=center(a.pose.p),to=center(target);
+  if(distance(a.pose.p,target)<1.3 && !blocked(...from,...to))return true;
+  return a.pose.hands.some(hand => distance(hand,a.pose.p) <= 2.5 && distance(hand,target) < 0.65 &&
+    !blocked(...from,...hand) && !blocked(...hand,...to) && !blocked(...from,...to));
 }
 
 class Room {
-  constructor(pick,send) {
+  constructor(pick,send,blocked) {
+    this.blocked=blocked;
     this.pick = pick;
     this.send = send;
     this.players = new Map();
@@ -78,7 +82,7 @@ class Room {
     const players = [...this.players.values()];
     const freeze = this.mode === "freeze";
     for (const a of players) if (a.it) for (const b of players) {
-      if (b.it || b.frozen || b.grace>now || !touching(a,b,now)) continue;
+      if (b.it || b.frozen || b.grace>now || !touching(a,b,now,this.blocked)) continue;
       a.tags++;
       if (freeze) b.frozen = b.pose.p;
       else {
@@ -90,7 +94,7 @@ class Room {
       return;
     }
     if (freeze) for (const a of players) if (!a.it && !a.frozen) for (const b of players) {
-      if (!b.frozen || !touching(a,b,now)) continue;
+      if (!b.frozen || !touching(a,b,now,this.blocked)) continue;
       b.pose=null;
       b.frozen=null;
       b.grace=now+2000;
@@ -100,14 +104,14 @@ class Room {
   }
 }
 
-function createMatches({send,hostFor,current,clock=()=>performance.now(),pick=randomInt}) {
+function createMatches({send,hostFor,current,clock=()=>performance.now(),pick=randomInt,blocked=()=>false}) {
   const rooms = new Map();
   // Observation still forwards ordinary movement. Only credible poses count for contact.
   const eligible = movementGuard({mode:"enforce",clock,log:()=>{}});
   function join(ws) {
     if (!ws.room) return false;
     if (ws.member) return true;
-    const room = rooms.get(ws.room) || new Room(pick,send);
+    const room = rooms.get(ws.room) || new Room(pick,send,blocked);
     const uid = ws.account.uid;
     let p = room.players.get(uid);
     if (!p && room.players.size>=10) return false;

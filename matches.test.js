@@ -2,10 +2,10 @@ const test=require("node:test");
 const assert=require("node:assert/strict");
 const {createMatches}=require("./matches");
 
-function setup(count) {
+function setup(count,blocked) {
   const players=[];
   let now=0,owner=0;
-  const matches=createMatches({clock:()=>now,pick:()=>0,hostFor:ws=>ws.index===owner,
+  const matches=createMatches({blocked,clock:()=>now,pick:()=>0,hostFor:ws=>ws.index===owner,
     current:ws=>!ws.closed,send:(ws,state)=>ws.messages.push(state)});
   const join=(index,peerId="p"+index,room="one")=>{
     const ws={index,room,peerId,messages:[],account:{uid:"account"+index}};
@@ -100,4 +100,23 @@ test("cap at ten accounts and reclaim empty rooms",()=>{
   assert.equal(matches.join({room:"one",account:{uid:"extra"}}),false);
   for(const ws of players)matches.leave(ws);
   assert.equal(join(11).messages.at(-1).mode,"free");
+});
+
+test("a wall stops body contact and hand reach in both directions",()=>{
+  for(const [x,hand,y] of [[10,10,11],[10,11.45,12],[12,10.5,10],[10,11.6,12]]){
+    let wall=true;
+    const {mode,advance,pose,tick,state}=setup(2,(a,b,c,d)=>wall&&(a-10.8)*(d-10.8)<0);
+    mode("tag");advance(5001);pose(0,x,hand);pose(1,y);tick();
+    assert.deepEqual(state().tagged,["p0"]);
+    wall=false;tick();
+    assert.deepEqual(state().tagged,["p1"]);
+  }
+});
+
+test("map blocks the scoreboard but leaves the entrance open",{skip:!require("./contact-map").active},()=>{
+  const blocked=require("./contact-map");
+  assert.ok(blocked(2.7,2.1,-3.6,3.3,2.1,-4.4));
+  assert.ok(blocked(3.3,2.1,-4.4,2.7,2.1,-3.6));
+  assert.ok(!blocked(4.3,2.1,-2.4,4.9,2.1,-3.2));
+  assert.ok(!blocked(-2.5,2,-14,-2.5,2,-16));
 });

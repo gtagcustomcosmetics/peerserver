@@ -266,7 +266,7 @@ setInterval(() => {
 }, 5000).unref();
 
 const matches = (process.env.SERVER_MATCHES ?? "1") === "1"
-  ? require("./matches").createMatches({ send:out, hostFor, current }) : null;
+  ? require("./matches").createMatches({ send:out, hostFor, current, blocked:require("./contact-map") }) : null;
 if (matches) setInterval(matches.tick,50).unref();
 
 const relayServer = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
@@ -419,7 +419,7 @@ app.use((req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
 app.get("/", (req, res) => res.send("ok"));
 app.get("/version", (req, res) => {
   const sha = process.env.RENDER_GIT_COMMIT;
-  res.json({ commit: /^[a-f0-9]{40}$/i.test(sha) ? sha : null, serverMatches: !!matches, movementMode });
+  res.json({ contactMap:require("./contact-map").active, commit: /^[a-f0-9]{40}$/i.test(sha) ? sha : null, serverMatches: !!matches, movementMode });
 });
 
 // Apply one policy before PeerJS and the identity lookup. Health and
