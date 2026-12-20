@@ -168,8 +168,9 @@ async function moderate(ws, m) {
   if (theirRoles.includes("owner") || (theirRoles.includes("mod") && !owner)) return denied("You can't do that to them");
 
   if (m.act === "kick") {
-    kickedUntil.set(them.uid, Date.now() + KICK_MS);
-    removeAccount(them.uid, "You were kicked (10 min)", KICK_MS);
+    const target = relays.get(m.target);
+    if (target) out(target, { s: "lobbyRemoved" });
+    kick(them.client, "lobby-removed");
     record("playerKicked");
     return say("Kicked");
   }

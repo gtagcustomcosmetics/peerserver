@@ -173,11 +173,10 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
   assert.equal((await again.relay.next()).s,"opened");
   host.sendJSON({s:"mod",act:"kick",target:"returned"});
   const notice=await again.relay.next();
-  assert.equal(notice.s,"kicked");
-  assert.equal(notice.ms,600000);
-  const refused=await peer("another-room","renewed");
-  await once(refused,"close",{signal:AbortSignal.timeout(3000)});
-  assert.ok(refused.queue.some(m=>/^kicked:[0-9]+$/.test(m.payload?.msg)));
+  assert.equal(notice.s,"lobbyRemoved");
+  const returned=await join("immediate-rejoin","renewed");
+  returned.relay.sendJSON({s:"open",to:room});
+  assert.equal((await returned.relay.next()).s,"opened");
 
   assert.equal(other.relay.readyState,WS.OPEN);
   // Force a ban in the mock account store without asking /who to refresh.
