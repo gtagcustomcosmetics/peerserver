@@ -4,7 +4,7 @@ function tag(type,text,css=""){const n=document.createElement(type);n.textConten
 function row(...cells){const n=tag("div","","row");n.append(...cells);return n}
 async function refresh(){
  try{
- const {checks,history,local,production,points,roster}=await (await fetch("/status",{headers:{"X-WebTag-Roster":"1"},signal:AbortSignal.timeout(4000)})).json();
+ const {checks,history,local,production,points,roster,localTiming}=await (await fetch("/status",{headers:{"X-WebTag-Roster":"1"},signal:AbortSignal.timeout(4000)})).json();
  el("stamp").textContent="Updated "+new Date().toLocaleTimeString();
  el("stamp").className="";
  el("checks").replaceChildren(...Object.keys(checks).sort().map(k=>{
@@ -12,6 +12,7 @@ async function refresh(){
    n.append(tag("strong",c?.state||"checking",c?.state==="online"?"ok":"warn"),tag("small",c?new Date(c.at).toLocaleTimeString():"—"));
    return n;
  }));
+ renderTrial(local,localTiming,checks.Docker?.state==="online");
  renderActivity(production,points||[],checks["Render alerts"]?.state==="online",roster);
  el("summary").textContent="Service availability and security events";
  el("history").replaceChildren(...(history.length?history.slice(-100).reverse().map(h=>row(tag("span",h.source+" · "+labels[h.key]+(h.count>1?" (≥"+h.count+")":""),["recovered","monitorStarted"].includes(h.key)?"ok":"warn"),tag("time",new Date(h.at).toLocaleString()))):[tag("span","No alerts recorded","ok")]));
@@ -24,7 +25,7 @@ async function refresh(){
    el("session").textContent=local.players+" connected · Movement "+local.movementMode+" · Counts since "+new Date(local.started).toLocaleString();
    el("counters").replaceChildren(...Object.entries(local.counts).map(([k,v])=>row(tag("span",labels[k]),tag("small",v+" total · alert at "+local.limits[k]))));
  }
- }catch{clearRoster();el("fresh").textContent="Offline · showing last known values";el("stamp").textContent="Offline · stale data";el("stamp").className="warn"}
+ }catch{renderTrial(null,null,false);clearRoster();el("fresh").textContent="Offline · showing last known values";el("stamp").textContent="Offline · stale data";el("stamp").className="warn"}
 }
 refresh();setInterval(refresh,10000);
 
@@ -41,7 +42,7 @@ function renderActivity(feed,points,online,roster){
  el("fresh").textContent=live?"Render · Sampled "+new Date(feed.at).toLocaleTimeString()+" · Updates every 10 seconds":"Live metrics unavailable";
  el("fresh").className=live?"":"warn";
  const stats=[["Online now",live?.players],["Active lobbies",live?.lobbies.length],
-  ["Average RTT",live?.latency!=null?live.latency+" ms":null],["24h peak",peak]];
+  ["Average RTT",live?.latency>0?live.latency+" ms":null],["24h peak",peak]];
  el("stats").replaceChildren(...stats.map(([label,value],i)=>{
    const card=tag("div",label);
    card.append(tag("strong",value??"—",i===0?"ok":""));
@@ -52,7 +53,7 @@ function renderActivity(feed,points,online,roster){
  if(live && Array.isArray(roster)){
    el("rosterPanel").hidden=false;
    el("roster").replaceChildren(...(roster.length?roster.sort((a,b)=>a.username.localeCompare(b.username)).map(p=>
-     row(tag("bdi",p.username),tag("strong",p.latency===null?"Measuring…":p.latency+" ms","ok"))
+     row(tag("bdi",p.username),tag("strong",p.latency===null?"Measuring…":p.latency===0?"Unavailable":p.latency+" ms","ok"))
    ):[tag("span","No players online")]));
  }
  const rooms=live?.lobbies||[];
@@ -80,4 +81,20 @@ function renderActivity(feed,points,online,roster){
  el("axis").replaceChildren(...[24,18,12,6,0].map(n=>tag("small",n?n+"h ago":"Now")));
  el("coverage").textContent=series.length.toLocaleString()+" of 1,440 minutes recorded · Each minute shows its peak. Gaps indicate missing data.";
  canvas.setAttribute("aria-label",el("coverage").textContent+" Peak players "+(peak??"unknown"));
+}
+
+function renderTrial(local,players,online){
+ const ms=n=>n==null?"—":n+" ms";
+ el("trialInfo").textContent=online&&local?
+   local.players+" connected · Game round trip every 3s · Jitter and peak over the last 20 replies · Join includes verification":
+   "Waiting for the Docker relay…";
+ el("trialPlayers").replaceChildren(...(online&&players?.length?players.map(p=>{
+   const card=tag("div","","trialPlayer");
+   card.append(tag("bdi",p.username),tag("strong","RTT "+ms(p.rtt),"ok"),
+     tag("span","Jitter "+ms(p.jitter)),tag("span","Peak "+ms(p.worst)),
+     tag("span","Join "+ms(p.join)),tag("span","Auth "+ms(p.auth)));
+   return card;
+ }):[]));
+ const entries=Object.entries(online&&local?.diagnostics||{});
+ el("diagnostics").replaceChildren(...(entries.length?entries.map(([k,v])=>row(tag("span",k),tag("strong",v))):[tag("span","No packet samples yet")]));
 }

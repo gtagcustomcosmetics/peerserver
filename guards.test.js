@@ -74,6 +74,7 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
     socket.states=[];
     socket.on("message",b=>{
       const msg=JSON.parse(b);
+      if(msg.s==="probe"){socket.probes=(socket.probes||0)+1;socket.sendJSON({s:"echo",key:msg.key});return}
       (msg.s==="match"?socket.states:socket.queue).push(msg);
     });
     socket.sendJSON=x=>socket.send(JSON.stringify(x));
@@ -89,7 +90,7 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
   const join=async(id,token)=>{
     const broker=await peer(id,token);
     const relay=await connect("/relay");
-    relay.sendJSON({s:"auth",id,token});
+    relay.sendJSON({s:"auth",id,token,probes:true});
     const ready=await relay.next();
     assert.equal(ready.s,"ready");
     assert.equal(ready.matches,true);
@@ -152,6 +153,7 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
   assert.equal((await host.next()).d.t,"s");
   assert.equal((await guest.next()).d.t,"s");
   await delay(150);
+  assert.ok(host.probes>=2 && guest.probes>=2);
   const transfer=host.states.at(-1);
   assert.equal(transfer.ev,"tag");
   assert.notDeepEqual(transfer.tagged,initial.tagged);

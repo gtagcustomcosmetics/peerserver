@@ -2,6 +2,7 @@ const { movementGuard } = require("./movement");
 const movementMode = process.env.MOVEMENT_MODE ?? "observe";
 const security = require("./security/events").events();
 const record = security.record;
+const perf=require("./security/performance");
 const acceptPose = movementGuard({ mode:movementMode, log:(...args)=>{
   record("movementFlag");
   console.log(...args);
@@ -50,16 +51,16 @@ async function checkToken(token) {
 // Read this account's own profile row with its own token.
 // Returns the row, {} if the account has no row yet (brand new), or null if the lookup failed.
 async function getProfile(uid, token) {
-  const row = await readProfile(uid, token);
-  if (!row) return row;
+  const profile = readProfile(uid, token);
   try { // bans made with the Ban button live in their own table
     const r = await request(SB_URL + "/rest/v1/bans?select=user_id&user_id=eq." + encodeURIComponent(uid), { headers: sbHeaders(token) });
-    if (!r.ok) return null;
+    const row=await profile;
+    if (!r.ok || !row) return null;
     const bans = await r.json();
     if (!Array.isArray(bans)) return null;
     if (Array.isArray(bans) && bans.length) row.role = "banned";
+    return row;
   } catch (e) { return null; }
-  return row;
 }
 
 async function readProfile(uid, token) {
@@ -202,8 +203,12 @@ function closeRelay(id) {
 }
 
 // The id must already belong to a logged-in PeerJS client, and the login must be the same account.
+const verifying=new Map();
 async function relayAuth(id, token) {
-  for (let i = 0; i < 40; i++) { // the PeerJS login check may still be running
+  // The broker can open before account verification finishes.
+  const pending=verifying.get(id);
+  if(pending)await pending;
+  for (let i = 0; i < 10; i++) {
     const v = verified.get(id);
     if (active(v)) {
       if (v.token === token) return v;
@@ -217,7 +222,8 @@ async function relayAuth(id, token) {
       } finally { v.reconnecting = false; }
     }
     if (v) return false;
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, 25));
+    if(verifying.has(id))await verifying.get(id);
   }
   return false;
 }
@@ -267,14 +273,14 @@ relayServer.on("connection", (ws) => {
   ws.alive = true;
   let busy = false, count = 0, windowStart = Date.now();
   const authTimer = setTimeout(() => { if (!ws.peerId) ws.close(); }, 15000);
-  ws.on("pong", data => { ws.alive = true; metrics.pong(ws,data); });
+  ws.on("pong", () => { ws.alive = true; });
   ws.on("error", () => {});
   ws.on("message", async (buf) => {
     const now = Date.now();
     if (now - windowStart > 1000) { windowStart = now; count = 0; }
     if (++count > 300) { if(count===301) record("floodDisconnect"); return ws.close(1008); } // flood protection
     let m;
-    try { m = JSON.parse(buf); } catch (e) { record("invalidPacket"); return; }
+    try { m = JSON.parse(buf); } catch (e) { perf.count("Malformed JSON");record("invalidPacket"); return; }
     if (!m || typeof m !== "object") return;
 
     if (!ws.peerId) {
@@ -288,14 +294,23 @@ relayServer.on("connection", (ws) => {
       closeRelay(m.id); // a reconnect replaces the old socket
       ws.peerId = m.id;
       relays.set(m.id, ws);
-      if (process.env.RELAY_METRICS === "1") require('./monitor.cjs')(ws,verified.get(m.id));
+      ws.authMs=account.authMs;
       clearTimeout(authTimer);
       out(ws, { s: "ready", matches:!!matches });
-      if (matches && ws.room && !matches.join(ws)) ws.close();
+      if (matches && ws.room && !matches.join(ws)) return ws.close();
+      if(m.probes===true){
+        perf.challenge(ws,out);
+        ws.probes=setInterval(()=>perf.challenge(ws,out),3000);
+      }
       return;
     }
 
     if (!current(ws)) return ws.close();
+    if(m.s==="echo"){perf.echo(ws,m.key);return}
+    if(m.s==="joined"){
+      if(ws.room && ws.joinMs==null && Number.isSafeInteger(m.ms) && m.ms>=0 && m.ms<=120000)ws.joinMs=m.ms;
+      return;
+    }
     if (m.s === "refresh") {
       if (m.token === ws.account.token || !allowed(ws, "refresh", 1, now) || ws.refreshing) return;
       ws.refreshing = true;
@@ -313,21 +328,37 @@ relayServer.on("connection", (ws) => {
       try { await moderate(ws, m); } catch (e) { record("moderationFailed"); }
       ws.moderating = false;
     } else if (m.s === "d" && Array.isArray(m.to)) {
-      if (buf.length > 8192 || !allowed(ws, "data", 90, now)) return record("packetLimited");
+      if (buf.length > 8192 || !allowed(ws, "data", 90, now)) {
+        perf.count(buf.length>8192?"Oversize packet":m.d?.t==="s"?"Data cap · pose":"Data cap · other");
+        return record("packetLimited");
+      }
       const alias = typeof m.d?.id === "string" ? verified.get(m.d.id) : null;
       const peer = alias && alias.uid === ws.account.uid && alias.room === ws.room ? m.d.id : ws.peerId;
       if (matches && (m.d?.t === "g" || m.d?.t === "full")) return record("matchOverride");
-      const data = packet(ws, m.d, hostFor(ws), peer, now);
-      if (!data) return record("invalidPacket");
-      if (data.t === "s" && (!ws.room || !acceptPose(ws, data.p))) return;
-      if (matches && data.t === "s") {
-        if (!ws.member || !ws.links.size) return;
-        matches.pose(ws,data);
+      function forward(deferred=false){
+        if(!current(ws)||ws.readyState!==1)return;
+        let reason="Invalid game state";
+        const data=packet(ws,m.d,hostFor(ws),peer,Date.now(),why=>{reason=why;return null});
+        if(!data){
+          perf.count(reason);
+          if(reason==="Pose budget"){
+            if(deferred)return perf.count("Delayed pose dropped");
+            return perf.deferPose(ws,()=>forward(true),(1000-ws.rates.pose.credit)/30);
+          }
+          return record("invalidPacket");
+        }
+        if(data.t==="s"){perf.cancelPose(ws);perf.count("Accepted poses")}
+        if (data.t === "s" && (!ws.room || !acceptPose(ws, data.p))) return;
+        if (matches && data.t === "s") {
+          if (!ws.member || !ws.links.size) return;
+          matches.pose(ws,data);
+        }
+        new Set(m.to.slice(0, 16)).forEach((to) => {
+          const other = ws.links.has(to) && relays.get(to);
+          if (other && current(other)) out(other, { s: "d", from: ws.peerId, d: data });
+        });
       }
-      new Set(m.to.slice(0, 16)).forEach((to) => {
-        const other = ws.links.has(to) && relays.get(to);
-        if (other && current(other)) out(other, { s: "d", from: ws.peerId, d: data });
-      });
+      forward();
     } else if (m.s === "open" && typeof m.to === "string" && m.to !== ws.peerId) {
       const other = relays.get(m.to);
       if (!allowed(ws, "open", 20, now) || !other || !current(other) ||
@@ -350,6 +381,7 @@ relayServer.on("connection", (ws) => {
   });
   ws.on("close", () => {
     clearTimeout(authTimer);
+    clearInterval(ws.probes);perf.cancelPose(ws);
     if (ws.peerId && relays.get(ws.peerId) === ws) closeRelay(ws.peerId);
   });
 });
@@ -358,7 +390,7 @@ setInterval(() => {
   relayServer.clients.forEach((ws) => {
     if (!ws.alive) return ws.terminate();
     ws.alive = false;
-    if(ws.readyState===1) metrics.ping(ws);
+    if(ws.readyState===1) ws.ping();
   });
 }, 10000).unref();
 
@@ -395,7 +427,9 @@ if (process.env.LOCAL_SECURITY_FEED === "1") {
   http.createServer((req,res)=>{
     if(req.method !== "GET" || req.url !== "/snapshot") return res.writeHead(404).end();
     res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"});
-    res.end(JSON.stringify({...security.snapshot(),players:new Set([...relays.values()]
+    const clients=[...relays.values()].filter(ws=>ws.readyState===1&&current(ws));
+    const timing=clients.map(ws=>({username:metrics.displayName(ws.account.name),...perf.stats(ws)}));
+    res.end(JSON.stringify({...security.snapshot(),timing,diagnostics:perf.reasons,players:new Set([...relays.values()]
       .filter(current).map(ws=>ws.account.uid)).size,started, movementMode,serverMatches:!!matches}));
   }).listen(9100);
 }
@@ -416,9 +450,16 @@ const peerServer = ExpressPeerServer(httpServer, {
 });
 app.use("/peerjs", peerServer);
 
-peerServer.on("connection", async (client) => {
+peerServer.on("connection", client=>{
+  const id=client.getId();
+  const check=verifyClient(client).catch(()=>kick(client,"could not verify account"));
+  verifying.set(id,check);
+  check.finally(()=>{if(verifying.get(id)===check)verifying.delete(id)});
+});
+async function verifyClient(client) {
   const id = client.getId();
   const token = client.getToken();
+  const authStart=performance.now();
 
   const uid = await checkToken(token);
   if (!uid) { record("loginRejected"); return kick(client, "login required"); }
@@ -435,7 +476,7 @@ peerServer.on("connection", async (client) => {
   if (client.getSocket()?.readyState !== 1) return;
   bannedPeers.delete(id);
   client.uid = uid;
-  verified.set(id, { client, uid, token, equip, name:row.username, room:isLobbyPeer(id) ? id : null, checked:Date.now(), at: Date.now() });
+  verified.set(id, { client, uid, token, equip, authMs:Math.round(performance.now()-authStart), name:row.username, room:isLobbyPeer(id) ? id : null, checked:Date.now(), at: Date.now() });
 
   // One connection per account: the newest one wins, the older one is dropped.
   // Lobby peers (ids that carry the lobby name) are exempt: when the host leaves, another player's
@@ -445,7 +486,7 @@ peerServer.on("connection", async (client) => {
     if (old && old !== client) kick(old, "replaced");
     byUser.set(uid, client);
   }
-});
+}
 
 peerServer.on("disconnect", (client) => {
   const id = client.getId();

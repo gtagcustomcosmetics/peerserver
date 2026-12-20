@@ -64,7 +64,7 @@ function canView(headers,env=process.env){
     (env.ROSTER_VIEWERS||"").split(",").includes(login);
 }
 function start() {
-  let roster=null;
+  let roster=null,localTiming=[];
   const file="/data/alerts.json";
   const state=tracker(fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):[],history=>{
     fs.writeFileSync(file+".tmp",JSON.stringify(history),{mode:0o600});
@@ -86,7 +86,8 @@ function start() {
     const snapshot=await (await read("http://relay:9100/snapshot")).json();
     state.ingest(snapshot);
     const {counts,limits,players,started,movementMode,serverMatches}=snapshot;
-    local={counts,limits,players,started,movementMode,serverMatches};
+    localTiming=snapshot.timing||[];
+    local={counts,limits,players,started,movementMode,serverMatches,diagnostics:snapshot.diagnostics||{}};
   });
   poll("Local relay",30000,async()=>{await read("http://relay:9000/")});
   poll("Render",300000,async()=>{
@@ -144,6 +145,7 @@ function start() {
       const visible=canView(req.headers) && state.checks["Render alerts"]?.state==="online"
         && Date.now()-production?.at<35000;
       res.end(JSON.stringify({local,production,points,history:state.history,checks:state.checks,
+        localTiming:canView(req.headers)&&state.checks.Docker?.state==="online"?localTiming:undefined,
         roster:visible?roster:undefined}));
     } else if(Object.hasOwn(pages,req.url)){
       res.setHeader("Content-Type",req.url==="/"?"text/html; charset=utf-8":req.url==="/app.js"?"text/javascript":"text/css");
