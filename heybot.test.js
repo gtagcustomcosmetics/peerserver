@@ -1,0 +1,22 @@
+const test=require('node:test'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+test('only the paired bot in BOT1 can receive or answer a voice request',()=>{
+  const peer=id=>({account:{uid:id,name:'bot'},peerId:id,room:'BOT1',links:new Set(['b','p'])});
+  const b=peer('b'),p=peer('p'),fake=peer('fake'),sent=[];
+  const relays=new Map([['b',fake],['p',p]]);
+  const handle=require('./heybot')(relays,()=>true,(to,msg)=>sent.push([to,msg]),'BOT1',crypto.createHash('sha256').update('b').digest('hex'));
+  const packet={s:'heyAudio',key:crypto.randomUUID(),i:0,last:true,data:'A'.repeat(12000)};
+  handle(p,packet);
+  assert.deepEqual(sent.pop(),[p,{s:'heyResult',key:packet.key,error:true}]);
+  relays.set('b',b);
+  p.account.voiceAfter=0;
+  handle(p,packet);
+  const [target,job]=sent.pop();
+  assert.equal(target,b);
+  const reply={s:'heyResult',key:job.key,question:'What is Tag?'};
+  handle(fake,reply);assert.equal(sent.length,0);
+  handle(b,reply);assert.equal(sent.pop()[1].question,reply.question);
+  p.account.voiceAfter=0;handle(p,packet);
+  reply.key=sent.pop()[1].key;
+  p.room='other';handle(b,reply);handle(p,packet);
+  assert.equal(sent.length,0);
+});

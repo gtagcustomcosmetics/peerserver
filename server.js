@@ -269,6 +269,7 @@ const matches = (process.env.SERVER_MATCHES ?? "1") === "1"
   ? require("./matches").createMatches({ send:out, hostFor, current, blocked:require("./contact-map") }) : null;
 if (matches) setInterval(matches.tick,50).unref();
 
+const heyBot=require("./heybot")(relays,current,out,LOBBY_PREFIX+"-r-room-BOT1");
 const relayServer = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
 relayServer.on("connection", (ws) => {
   ws.links = new Set();
@@ -310,6 +311,7 @@ relayServer.on("connection", (ws) => {
     }
 
     if (!current(ws)) return ws.close();
+    if(m.s==="heyAudio"||m.s==="heyResult"){heyBot(ws,m);return}
     if(m.s==="echo"){perf.echo(ws,m.key);return}
     if(m.s==="joined"){
       if(ws.room && ws.joinMs==null && Number.isSafeInteger(m.ms) && m.ms>=0 && m.ms<=120000)ws.joinMs=m.ms;
