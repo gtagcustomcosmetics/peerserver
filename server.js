@@ -404,8 +404,8 @@ if (process.env.RENDER_EXTERNAL_HOSTNAME === alertFeed.host) {
   let peak=0;
   setInterval(()=>{peak=Math.max(peak,snapshot().players)},1000).unref();
   alertFeed.install(app,security,undefined,()=>{
-    const live=snapshot();
-    const result={...live,peak:Math.max(peak,live.players)};
+    const live=metrics.activity(relays,current,true);
+    const result={...live,diagnostics:perf.reasons,peak:Math.max(peak,live.players)};
     peak=0;
     return result;
   });

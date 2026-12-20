@@ -30,3 +30,15 @@ test("burst and malformed inputs have distinct, fixed reason codes",()=>{
  send({...pose,p:null});send({t:"untrusted"});send({t:"mesh"});
  assert.deepEqual(reasons,["Pose budget","Invalid pose fields","Unknown message type","Host-only message"]);
 });
+test("production timing uses game replies and omits room codes and account IDs",()=>{
+ const {activity}=require("./activity");
+ const s={account:{uid:"never-send",name:"Example"},room:"x-room-SECRET",readyState:1,joinMs:457,authMs:120};
+ let probe;
+ challenge(s,(_,m)=>probe=m,performance.now()-45);
+ echo(s,probe.key);
+ const live=activity([s],()=>true,true);
+ assert.equal(live.roster[0].join,457);
+ assert.equal(live.roster[0].auth,120);
+ assert.ok(live.latency>=45);
+ assert.doesNotMatch(JSON.stringify(live),/never-send|SECRET/);
+});

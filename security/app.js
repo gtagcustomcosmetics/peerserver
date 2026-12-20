@@ -46,16 +46,18 @@ function renderActivity(feed,points,online,roster){
  el("stats").replaceChildren(...stats.map(([label,value],i)=>{
    const card=tag("div",label);
    card.append(tag("strong",value??"—",i===0?"ok":""));
-   if(i===2)card.title="Round-trip latency averaged across "+(live?.measured??0)+" players with recent heartbeat replies";
+   if(i===2)card.title="Round-trip latency averaged across "+(live?.measured??0)+" players with recent game replies";
    return card;
  }));
  clearRoster();
  if(live && Array.isArray(roster)){
    el("rosterPanel").hidden=false;
    el("roster").replaceChildren(...(roster.length?roster.sort((a,b)=>a.username.localeCompare(b.username)).map(p=>
-     row(tag("bdi",p.username),tag("strong",p.latency===null?"Measuring…":p.latency===0?"Unavailable":p.latency+" ms","ok"))
+     timingCard(p,p.latency===null?"Measuring…":p.latency===0?"Unavailable":p.latency+" ms")
    ):[tag("span","No players online")]));
  }
+ const packets=Object.entries(live&&feed.diagnostics||{});
+ el("productionPackets").replaceChildren(...(packets.length?packets.map(([k,v])=>row(tag("span",k),tag("strong",v))):[tag("span",live?"No packet samples yet":"Waiting for live data")]));
  const rooms=live?.lobbies||[];
  el("rooms").replaceChildren(...(rooms.length?rooms.map((r,i)=>row(
    tag("span",(r.private?"Private":"Public")+" lobby "+(i+1)),
@@ -83,17 +85,21 @@ function renderActivity(feed,points,online,roster){
  canvas.setAttribute("aria-label",el("coverage").textContent+" Peak players "+(peak??"unknown"));
 }
 
+function timingCard(p,label){
+ const ms=n=>n==null?"—":n+" ms";
+   const card=tag("div","","trialPlayer");
+   card.append(tag("bdi",p.username),tag("strong",label,"ok"),
+     tag("span","Jitter "+ms(p.jitter)),tag("span","Peak "+ms(p.worst)),
+     tag("span","Join "+ms(p.join)),tag("span","Auth "+ms(p.auth)));
+   return card;
+}
 function renderTrial(local,players,online){
  const ms=n=>n==null?"—":n+" ms";
  el("trialInfo").textContent=online&&local?
    local.players+" connected · Game round trip every 3s · Jitter and peak over the last 20 replies · Join includes verification":
    "Waiting for the Docker relay…";
  el("trialPlayers").replaceChildren(...(online&&players?.length?players.map(p=>{
-   const card=tag("div","","trialPlayer");
-   card.append(tag("bdi",p.username),tag("strong","RTT "+ms(p.rtt),"ok"),
-     tag("span","Jitter "+ms(p.jitter)),tag("span","Peak "+ms(p.worst)),
-     tag("span","Join "+ms(p.join)),tag("span","Auth "+ms(p.auth)));
-   return card;
+   return timingCard(p,"RTT "+ms(p.rtt));
  }):[]));
  const entries=Object.entries(online&&local?.diagnostics||{});
  el("diagnostics").replaceChildren(...(entries.length?entries.map(([k,v])=>row(tag("span",k),tag("strong",v))):[tag("span","No packet samples yet")]));

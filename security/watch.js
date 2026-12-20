@@ -121,9 +121,11 @@ function start() {
         const lobbies=a.lobbies.map(l=>({private:l.private,players:l.players}));
         if(Array.isArray(a.roster) && a.roster.length===players){
           roster=a.roster.map(r=>({username:require("./activity").displayName(r?.username),
-            latency:count(r?.latency)?r.latency:null}));
+            latency:count(r?.latency)?r.latency:null,
+            ...Object.fromEntries(["jitter","worst","join","auth"].map(k=>[k,count(r?.[k])?r[k]:null]))}));
         }
         production.activity={players,latency,measured,lobbies};
+        production.diagnostics=Object.fromEntries(Object.entries(a.diagnostics||{}).filter(([k,v])=>k.length<=64&&count(v)));
         const previous=JSON.stringify(points.at(-1));
         points=require("./trend").trend(points,a.peak);
         if(previous!==JSON.stringify(points.at(-1))){

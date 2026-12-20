@@ -11,9 +11,9 @@ h3{font-size:16px;margin:22px 0 8px}
 #roster{max-height:300px;overflow:auto}#roster bdi{overflow-wrap:anywhere}#roster strong{white-space:nowrap}
 
 #trial{border-top:3px solid #90eed1}
-.trialPlayer,#diagnostics{display:grid;gap:8px 20px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.trialPlayer,#diagnostics,#productionPackets{display:grid;gap:8px 20px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .trialPlayer{border-top:1px solid #304650;padding:12px 0;font-variant-numeric:tabular-nums}
 .trialPlayer bdi{overflow-wrap:anywhere;font-weight:700}
 .trialPlayer span{color:#bed0db}
 @media(min-width:850px){.trialPlayer{grid-template-columns:1.4fr repeat(5,1fr)}}
-@media(max-width:560px){#diagnostics{grid-template-columns:1fr}}
+@media(max-width:560px){#diagnostics,#productionPackets{grid-template-columns:1fr}}

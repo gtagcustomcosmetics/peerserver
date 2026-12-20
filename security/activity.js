@@ -13,7 +13,7 @@ function pong(ws,data) {
   ws.rtt=performance.now()-ws.sentAt;
   ws.measured=performance.now();
 }
-function activity(relays,current) {
+function activity(relays,current,details=false) {
   const users=new Map(),rooms=new Map();
   const now=performance.now();
   for(const ws of relays.values()){
@@ -25,12 +25,13 @@ function activity(relays,current) {
     if(!rooms.has(ws.room)) rooms.set(ws.room,new Set());
     rooms.get(ws.room).add(id);
   }
-  const samples=[...users.values()].filter(ws=>now-ws.measured<25000);
+  const samples=[...users.values()].filter(ws=>now-ws.measured<9000);
   return {
     players:users.size,
     roster:[...users.values()].map(ws=>({
       username:displayName(ws.account.name),
-      latency:now-ws.measured<25000?Math.round(ws.rtt):null
+      ...(details?require("./performance").stats(ws,now):{}),
+      latency:now-ws.measured<9000?Math.round(ws.rtt):null
     })),
     lobbies:[...rooms].map(([room,ids])=>({private:room.includes("-room-"),players:ids.size})),
     latency:samples.length?Math.round(samples.reduce((n,s)=>n+s.rtt,0)/samples.length):null,

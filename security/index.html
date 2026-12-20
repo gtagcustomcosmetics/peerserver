@@ -2,21 +2,24 @@
 <body><main>
 <header><b><span>W</span> WEB TAG</b><small id="stamp">Checking…</small></header>
 <h1>Players & security</h1><p>Private dashboard · Render and Docker</p>
+<article>
+<h2>Production players</h2><p id="fresh">Connecting to Render…</p>
+<section id="stats"></section>
+<div id="rosterPanel" hidden><h3>Online players · Round-trip latency</h3><div id="roster"></div></div>
+<p>Game round trip every 3 seconds · Jitter and peak over the last 20 replies · Join includes verification</p>
+<h3>Production packet diagnostics</h3><p>Since relay startup. Pose budget counts delayed updates. Superseded poses were replaced by newer ones.</p>
+<div id="productionPackets"></div>
+<h3>Concurrent players · Last 24 hours</h3>
+<canvas id="plot" role="img" aria-label="Player activity over the last 24 hours"></canvas>
+<div id="axis"></div><p id="coverage"></p>
+<h3>Active lobbies</h3><div id="rooms"></div>
+</article>
 <article id="trial"><h2>Docker playtest</h2>
 <p id="trialInfo">Waiting for the test relay…</p>
 <div id="trialPlayers"></div>
 <h3>Movement and packet diagnostics</h3>
 <p>Totals since the Docker relay started. Pose budget counts delayed updates. Superseded poses were replaced by newer ones.</p>
 <div id="diagnostics"></div></article>
-<article>
-<h2>Production players</h2><p id="fresh">Connecting to Render…</p>
-<section id="stats"></section>
-<div id="rosterPanel" hidden><h3>Online players · Round-trip latency</h3><div id="roster"></div></div>
-<h3>Concurrent players · Last 24 hours</h3>
-<canvas id="plot" role="img" aria-label="Player activity over the last 24 hours"></canvas>
-<div id="axis"></div><p id="coverage"></p>
-<h3>Active lobbies</h3><div id="rooms"></div>
-</article>
 <section id="checks"></section>
 <article><h2>Alert history</h2><p id="summary"></p><div id="history"></div></article>
 <article id="production" hidden><h2>Render activity</h2><p id="feed"></p><div id="remote"></div></article>
