@@ -428,7 +428,9 @@ peerServer.on("connection", async (client) => {
   const equip = equipOf(row);
   if (equip.banned) { record("bannedJoin"); markBanned(id); return kick(client, "banned"); }
 
-  if (Date.now() < (kickedUntil.get(uid) || 0)) return kick(client, "kicked");
+  const remaining = (kickedUntil.get(uid) || 0) - Date.now();
+  if (remaining > 0) return kick(client, "kicked:" + remaining);
+  kickedUntil.delete(uid);
 
   if (client.getSocket()?.readyState !== 1) return;
   bannedPeers.delete(id);
