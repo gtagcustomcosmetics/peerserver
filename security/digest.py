@@ -1,4 +1,5 @@
 """Emit new local alerts once for the Codex heartbeat. No player data."""
+import re
 import datetime
 import fcntl
 import json
@@ -25,6 +26,13 @@ def digest(state, history, now):
         dt = datetime.datetime.fromtimestamp(event["at"]/1000).astimezone()
         count = event.get("count", 0)
         threshold = f" (at least {count} in 60 seconds)" if count > 1 else ""
+        if event["key"]=="originDenied":
+            origins = event.get("origins", [])
+            if isinstance(origins, list) and origins:
+                top = origins[0]
+                host = top.get("host","")
+                if re.fullmatch(r"[a-z0-9.-]{1,96}",host) and top.get("kind") in ("HTTP","Relay","PeerJS"):
+                    threshold += " · Top reported host " + chr(96) + host.replace(".", "[.]") + chr(96) + " (" + top["kind"] + ")"
         items.append(f'{dt:%b %d %H:%M %Z} {event["source"]} {event["key"]}{threshold}')
     state["seen"] = [e["id"] for e in history]
     return items

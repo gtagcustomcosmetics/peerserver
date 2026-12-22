@@ -15,7 +15,9 @@ async function refresh(){
  renderTrial(local,localTiming,checks.Docker?.state==="online");
  renderActivity(production,points||[],checks["Render alerts"]?.state==="online",roster);
  el("summary").textContent="Service availability and security events";
- el("history").replaceChildren(...(history.length?history.slice(-100).reverse().map(h=>row(tag("span",h.source+" · "+labels[h.key]+(h.count>1?" (≥"+h.count+")":""),["recovered","monitorStarted"].includes(h.key)?"ok":"warn"),tag("time",new Date(h.at).toLocaleString()))):[tag("span","No alerts recorded","ok")]));
+ const blocked=production?.blocked||[];
+ el("blocked").replaceChildren(...(blocked.length?blocked.map(b=>row(tag("span",b.host+" · "+b.kind+" × "+b.count,"warn"),tag("time",new Date(b.at).toLocaleString()))):[tag("span",production?"No recent source details":"Waiting for Render")]));
+ el("history").replaceChildren(...(history.length?history.slice(-100).reverse().map(h=>row(tag("span",h.source+" · "+labels[h.key]+(h.origins?.length?" · "+h.origins.map(o=>o.host+" "+o.kind+" × "+o.count).join(", "):"")+(h.count>1?" (≥"+h.count+")":""),["recovered","monitorStarted"].includes(h.key)?"ok":"warn"),tag("time",new Date(h.at).toLocaleString()))):[tag("span","No alerts recorded","ok")]));
  if(production){
    el("production").hidden=false;
    el("feed").textContent="Authenticated feed · Last received "+new Date(production.at).toLocaleTimeString();

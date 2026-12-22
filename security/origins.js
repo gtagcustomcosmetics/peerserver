@@ -17,7 +17,7 @@ function policy(env=process.env) {
       res.vary("Origin");
       const origin=req.headers.origin;
       if(!accept(origin)){
-        record("originDenied");
+        record("originDenied",origin,"HTTP");
         return res.status(403).end();
       }
       res.set("Access-Control-Allow-Origin",origin);

@@ -23,10 +23,10 @@ function tracker(history=[],save=()=>{},clock=Date.now) {
       append({source,key:ok?"recovered":"unreachable",id:randomUUID(),at:clock()});
   }
   function ingest(snapshot,source="Docker") {
-    for(const {key,id,at} of snapshot.history) {
+    for(const {key,id,at,origins} of snapshot.history) {
       if(Object.hasOwn(limits,key) && typeof id==="string" && /^[a-f0-9-]{36}$/.test(id)
         && Number.isSafeInteger(at) && at>clock()-86400000 && at<=clock()+10000)
-        append({source,key,id,at,count:limits[key]});
+        append({source,key,id,at,count:limits[key],...(key==="originDenied"?{origins:require("./denials").clean(origins,true)}:{})});
     }
   }
   return {checks,history,check,ingest};
@@ -111,7 +111,7 @@ function start() {
       }
       state.ingest(snapshot,"Render");
       roster=null;
-      production={counts,limits,at:Date.now()};
+      production={counts,limits,at:Date.now(),blocked:require("./denials").clean(snapshot.blocked)};
       const a=snapshot.activity;
       const count=n=>Number.isSafeInteger(n)&&n>=0;
       if(a && count(a.players) && count(a.peak) && count(a.measured) &&

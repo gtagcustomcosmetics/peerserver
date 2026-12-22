@@ -529,7 +529,7 @@ httpServer.on("upgrade", (req, socket, head) => {
   const wss = path === "/relay" ? relayServer : peerSocket && path === peerSocket.path ? peerSocket.wss : null;
   if (!wss) return socket.destroy();
   if (!origins.accept(req.headers.origin)) {
-    record("originDenied");
+    record("originDenied",req.headers.origin,path==="/relay"?"Relay":"PeerJS");
     socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
     return;
   }
