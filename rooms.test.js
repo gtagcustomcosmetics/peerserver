@@ -1,0 +1,14 @@
+const test=require("node:test"),assert=require("node:assert/strict");
+const map=id=>require("./rooms")("game-r"+id,"game");
+test("private codes have independent map rooms and reserved codes cannot be shadowed",()=>{
+  assert.equal(map("-room-TEST"),"F");
+  assert.equal(map("-m-room-TEST"),"M");
+  assert.equal(map("-m-pub-30"),"M");
+  for(const id of ["-m-room-F123","-room-M123","-room-F001","-m-room-M030","-m-pub-31"])assert.equal(map(id),null);
+});
+test("Mountains wall blocks contact only on Mountains",{skip:!require("./contact-map").active},()=>{
+  const forest=require("./contact-map");
+  const wall=[27.8,1.053,2.611,28.2,1.053,2.611];
+  assert.ok(forest.mountains(...wall));
+  assert.ok(!forest(...wall));
+});

@@ -104,14 +104,14 @@ class Room {
   }
 }
 
-function createMatches({send,hostFor,current,clock=()=>performance.now(),pick=randomInt,blocked=()=>false}) {
+function createMatches({send,hostFor,current,clock=()=>performance.now(),pick=randomInt,blocked=()=>false,blockedForRoom=()=>blocked}) {
   const rooms = new Map();
   // Observation still forwards ordinary movement. Only credible poses count for contact.
   const eligible = movementGuard({mode:"enforce",clock,log:()=>{}});
   function join(ws) {
     if (!ws.room) return false;
     if (ws.member) return true;
-    const room = rooms.get(ws.room) || new Room(pick,send,blocked);
+    const room = rooms.get(ws.room) || new Room(pick,send,blockedForRoom(ws.room));
     const uid = ws.account.uid;
     let p = room.players.get(uid);
     if (!p && room.players.size>=10) return false;

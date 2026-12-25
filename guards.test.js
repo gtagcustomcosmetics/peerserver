@@ -23,7 +23,7 @@ test("message policy preserves valid poses and limits rate, scope and size", () 
 });
 
 test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, async t => {
-  const accounts = { alpha:"owner", beta:"player", gamma:"mod", blocked:"player", offline:"player" };
+  const accounts = { snow:"player", ski:"player", alpha:"owner", beta:"player", gamma:"mod", blocked:"player", offline:"player" };
   const auth = http.createServer((req,res)=>{
     const token = req.headers.authorization.slice(7);
     const id = token === "renewed" ? "beta" : token;
@@ -91,10 +91,10 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
     return socket;
   };
   const peer=(id,token)=>connect("/peerjs/peerjs?key=peerjs&id="+id+"&token="+token);
-  const join=async(id,token)=>{
+  const join=async(id,token,map="F")=>{
     const broker=await peer(id,token);
     const relay=await connect("/relay");
-    relay.sendJSON({s:"auth",id,token,probes:true});
+    relay.sendJSON({s:"auth",id,token,map,probes:true});
     const ready=await relay.next();
     assert.equal(ready.s,"ready");
     assert.equal(ready.matches,true);
@@ -111,6 +111,15 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
   const {relay:host}=await join(room,"alpha");
   const {relay:guest,broker}=await join("guest","beta");
   const other=await join(room+"-pub-2","gamma");
+  const mountain=await join(room+"-m","snow","M");
+  const skier=await join("skier","ski","M");
+  guest.sendJSON({s:"open",to:room+"-m"});
+  assert.equal((await guest.next()).s,"nopeer");
+  skier.relay.sendJSON({s:"open",to:room});
+  assert.equal((await skier.relay.next()).s,"nopeer");
+  skier.relay.sendJSON({s:"open",to:room+"-m"});
+  assert.equal((await skier.relay.next()).s,"opened");
+  assert.equal((await mountain.relay.next()).s,"conn");
   guest.sendJSON({s:"open",to:room});
   assert.equal((await guest.next()).s,"opened");
   assert.equal((await host.next()).s,"conn");

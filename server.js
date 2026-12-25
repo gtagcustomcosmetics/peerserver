@@ -30,8 +30,9 @@ const byUser = new Map();      // Supabase user id -> the one live (non-lobby) c
 const verified = new Map();    // peer id -> { client, uid, token, equip, at }  (only filled after the login checks out)
 const bannedPeers = new Map(); // peer id -> true for a while after a ban kick, so players still connected to it can drop it
 
-const isLobbyPeer = (id) => typeof id === "string" && id.startsWith(LOBBY_PREFIX) &&
-  /^-r(?:-pub-(?:[2-9]|[12][0-9]|30)|-room-[A-Z0-9]{1,16})?$/.test(id.slice(LOBBY_PREFIX.length));
+const lobbyMap=id=>require("./rooms")(id,LOBBY_PREFIX);
+const isLobbyPeer=id=>!!lobbyMap(id);
+
 function markBanned(id) {
   bannedPeers.set(id, true);
   const t = setTimeout(() => bannedPeers.delete(id), 10 * 60 * 1000);
@@ -266,11 +267,11 @@ setInterval(() => {
 }, 5000).unref();
 
 const matches = (process.env.SERVER_MATCHES ?? "1") === "1"
-  ? require("./matches").createMatches({ send:out, hostFor, current, blocked:require("./contact-map") }) : null;
+  ? require("./matches").createMatches({ send:out, hostFor, current, blockedForRoom:room=>lobbyMap(room)==="M"?require("./contact-map").mountains:require("./contact-map") }) : null;
 if (matches) setInterval(matches.tick,50).unref();
 
-const {verifiedChat}=require("./heybot");
-const heyBot=require("./heybot")(relays,current,out,LOBBY_PREFIX+"-r-room-BOT1");
+
+
 const relayServer = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
 relayServer.on("connection", (ws) => {
   ws.links = new Set();
@@ -297,6 +298,10 @@ relayServer.on("connection", (ws) => {
       if (!account || verified.get(m.id) !== account) { record("relayRejected"); return ws.close(); }
       ws.account = account;
       ws.room = account.room;
+      ws.map=m.map===undefined?"F":m.map;
+      if((ws.map!=="F"&&ws.map!=="M")||(ws.room&&lobbyMap(ws.room)!==ws.map)){
+        record("relayRejected");return ws.close();
+      }
       closeRelay(m.id); // a reconnect replaces the old socket
       ws.peerId = m.id;
       relays.set(m.id, ws);
@@ -312,7 +317,7 @@ relayServer.on("connection", (ws) => {
     }
 
     if (!current(ws)) return ws.close();
-    if(m.s==="heyAudio"||m.s==="heyResult"){heyBot(ws,m);return}
+
     if(m.s==="echo"){perf.echo(ws,m.key);return}
     if(m.s==="joined"){
       if(ws.room && ws.joinMs==null && Number.isSafeInteger(m.ms) && m.ms>=0 && m.ms<=120000)ws.joinMs=m.ms;
@@ -363,14 +368,14 @@ relayServer.on("connection", (ws) => {
         new Set(m.to.slice(0, 16)).forEach((to) => {
           const other = ws.links.has(to) && relays.get(to);
           if (other && current(other)) out(other, { s: "d", from: ws.peerId,
-            d: data.t==="chat" ? verifiedChat(data,ws.account.uid,other.account.uid) : data });
+            d:data });
         });
       }
       forward();
     } else if (m.s === "open" && typeof m.to === "string" && m.to !== ws.peerId) {
       const other = relays.get(m.to);
       if (!allowed(ws, "open", 20, now) || !other || !current(other) ||
-          !other.room || (ws.room ? ws.room !== other.room : m.to !== other.room) ||
+          ws.map!==other.map || !other.room || (ws.room ? ws.room !== other.room : m.to !== other.room) ||
           ws.links.size >= 32 || other.links.size >= 32) return out(ws, { s: "nopeer", id: m.to });
       ws.room = other.room;
       if (matches && !matches.join(ws)) {
@@ -466,6 +471,7 @@ peerServer.on("connection", client=>{
 });
 async function verifyClient(client) {
   const id = client.getId();
+  if(id.startsWith(LOBBY_PREFIX)&&!isLobbyPeer(id))return kick(client,"invalid room");
   const token = client.getToken();
   const authStart=performance.now();
 
