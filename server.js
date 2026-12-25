@@ -198,12 +198,14 @@ function unlink(ws, otherId) {
   const other = relays.get(otherId);
   if (other && other.links.delete(ws.peerId)) out(other, { s: "close", from: ws.peerId });
 }
+const publicCodes=require("./public-codes")(relays);
 function closeRelay(id) {
   const ws = relays.get(id);
   if (!ws) return;
   [...ws.links].forEach((o) => unlink(ws, o));
   matches?.leave(ws);
   relays.delete(id);
+  publicCodes.release(ws.room);
   ws.close();
 }
 
@@ -307,7 +309,7 @@ relayServer.on("connection", (ws) => {
       relays.set(m.id, ws);
       ws.authMs=account.authMs;
       clearTimeout(authTimer);
-      out(ws, { s: "ready", matches:!!matches });
+      out(ws, { s: "ready", matches:!!matches, code:publicCodes.codeFor(ws.room,ws.map) });
       if (matches && ws.room && !matches.join(ws)) return ws.close();
       if(m.probes===true){
         perf.challenge(ws,out);
@@ -387,7 +389,7 @@ relayServer.on("connection", (ws) => {
       ws.links.add(m.to);
       other.links.add(ws.peerId);
       out(other, { s: "conn", from: ws.peerId });
-      out(ws, { s: "opened", from: m.to });
+      out(ws, { s: "opened", from: m.to, code:publicCodes.codeFor(ws.room,ws.map) });
     } else if (m.s === "close" && typeof m.to === "string") {
       unlink(ws, m.to);
     }
@@ -510,6 +512,9 @@ peerServer.on("disconnect", (client) => {
 });
 
 // "Who is this connection really, and what may they wear?"  The game asks this instead of trusting the other player.
+app.get("/who/lobby/:code", (req,res)=>{
+  res.set("Cache-Control","no-store").json({slot:publicCodes.lookup(req.params.code)});
+});
 app.get("/who/:id", async (req, res) => {
   const id = req.params.id;
   if (bannedPeers.has(id)) return res.json({ banned: true });

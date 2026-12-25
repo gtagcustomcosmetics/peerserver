@@ -5,8 +5,7 @@ function lobbyMap(id,prefix){
   if(!match)return null;
   const map=match[1]?"M":"F",code=match[2];
   if(code&&/^[FM][A-Z0-9]{3}$/.test(code)){
-    const slot=Number(code.slice(1));
-    if(code[0]!==map||(slot>=1&&slot<=30))return null;
+    if(code[0]!==map||/^[FM][0-9][A-Z][0-9]$/.test(code))return null;
   }
   return map;
 }

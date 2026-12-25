@@ -98,7 +98,7 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
     const ready=await relay.next();
     assert.equal(ready.s,"ready");
     assert.equal(ready.matches,true);
-    return {broker,relay};
+    return {broker,relay,code:ready.code};
   };
   for(const token of ["invalid","blocked","offline"]){
     const rejected=await peer(token,token);
@@ -108,20 +108,27 @@ test("local PeerJS and relay lifecycle with mock accounts", {timeout:50000}, asy
     else assert.equal(status.status,404);
   }
   const room="web_tag-server1-r";
-  const {relay:host}=await join(room,"alpha");
+  const {relay:host,code:forestCode}=await join(room,"alpha");
   const {relay:guest,broker}=await join("guest","beta");
   const other=await join(room+"-pub-2","gamma");
   const mountain=await join(room+"-m","snow","M");
+  assert.match(forestCode,/^F[0-9][A-Z][0-9]$/);
+  assert.match(mountain.code,/^M[0-9][A-Z][0-9]$/);
+  assert.notEqual(other.code,forestCode);
+  for(const [code,slot] of [[mountain.code,1],[forestCode,1],[other.code,2],["TEST",null]]){
+    const response=await fetch(api+"/who/lobby/"+code,{headers:{origin}});
+    assert.deepEqual(await response.json(),{slot});
+  }
   const skier=await join("skier","ski","M");
   guest.sendJSON({s:"open",to:room+"-m"});
   assert.equal((await guest.next()).s,"nopeer");
   skier.relay.sendJSON({s:"open",to:room});
   assert.equal((await skier.relay.next()).s,"nopeer");
   skier.relay.sendJSON({s:"open",to:room+"-m"});
-  assert.equal((await skier.relay.next()).s,"opened");
+  assert.equal((await skier.relay.next()).code,mountain.code);
   assert.equal((await mountain.relay.next()).s,"conn");
   guest.sendJSON({s:"open",to:room});
-  assert.equal((await guest.next()).s,"opened");
+  assert.equal((await guest.next()).code,forestCode);
   assert.equal((await host.next()).s,"conn");
   guest.sendJSON({s:"open",to:room+"-pub-2"});
   assert.equal((await guest.next()).s,"nopeer");
